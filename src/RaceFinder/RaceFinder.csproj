@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>RaceFinder</RootNamespace>
+    <Description>Controlled scheduler that rewritten code calls into. No dependencies.</Description>
+  </PropertyGroup>
+
+</Project>
