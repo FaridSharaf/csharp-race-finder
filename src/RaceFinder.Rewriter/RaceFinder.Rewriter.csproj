@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>RaceFinder.Rewriter</RootNamespace>
+    <AssemblyName>racefinder-rewrite</AssemblyName>
+    <Description>Rewrites compiled assemblies so thread interactions go through the RaceFinder scheduler.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+  </ItemGroup>
+
+</Project>
