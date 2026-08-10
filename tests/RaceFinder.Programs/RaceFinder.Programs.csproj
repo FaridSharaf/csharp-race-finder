@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>RaceFinder.Programs</RootNamespace>
+    <Description>Small concurrent programs, buggy and correct, that the tests run under the finder.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\RaceFinder\RaceFinder.csproj" />
+    <!-- Built first so the rewrite step below can run it; not referenced at compile time. -->
+    <ProjectReference Include="..\..\src\RaceFinder.Rewriter\RaceFinder.Rewriter.csproj"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="RaceFinderRewriter" />
+  </ItemGroup>
+
+  <!--
+    Rewrites this project's own output in place, after it is built. Projects that reference
+    this one copy $(TargetPath), so they always get the rewritten assembly.
+  -->
+  <Target Name="RaceFinderRewrite" AfterTargets="Build" Condition="'@(RaceFinderRewriter)' != ''">
+    <PropertyGroup>
+      <_RaceFinderDotnet>$(DOTNET_HOST_PATH)</_RaceFinderDotnet>
+      <_RaceFinderDotnet Condition="'$(_RaceFinderDotnet)' == ''">dotnet</_RaceFinderDotnet>
+    </PropertyGroup>
+    <Exec Command="&quot;$(_RaceFinderDotnet)&quot; &quot;@(RaceFinderRewriter)&quot; &quot;$(TargetPath)&quot;" />
+  </Target>
+
+</Project>
