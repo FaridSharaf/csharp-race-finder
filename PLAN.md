@@ -12,7 +12,7 @@ RaceFinder.sln
 src/RaceFinder/                 class library, no dependencies
   RaceFinder.cs                 Explore(...) and Replay(...), the entry points
   IConcurrentProgram.cs, Check.cs, ExploreOptions.cs, RunResult.cs, Outcome.cs
-  Runtime/   Hooks (called by rewritten code), Scheduler, ThreadState, MonitorState,
+  Runtime/   Hooks (called by rewritten code), Scheduler, SchedulerModel, ManagedThread, MonitorState,
              IStrategy, RandomStrategy, ReplayStrategy
   Log/       RunLog, LogEvent, LogWriter, LogReader
 src/RaceFinder.Rewriter/        console tool, uses Mono.Cecil
@@ -78,7 +78,7 @@ Three roles:
 - **Managed threads.** The program's main thread, `T0`, which the controller creates to run `IConcurrentProgram.Run()`, plus every thread created by `new Thread(...)` in rewritten code and started during the run. Ids are handed out in start order: `T0`, `T1`, `T2`, and so on. A run that follows the same schedule gets the same ids, which isn't true of `ManagedThreadId`.
 - **The turn.** At any moment exactly one of them runs: the controller or one managed thread. All the others are blocked inside the runtime.
 
-Each managed thread has a `ThreadState`: its id, its `Thread`, its pending operation (kind, target, site), the flags `Paused`, `Granted` and `Ended`, and a private `Gate` object. All blocking goes through `Monitor.Wait` and `Monitor.PulseAll` on that `Gate`, in runtime code that is never rewritten. Hooks find the current thread's state through a `[ThreadStatic]` field.
+Each managed thread has a `ManagedThread` (not `ThreadState`, which would clash with `System.Threading.ThreadState`): its id, its `Thread`, its pending operation (kind, target, site), the flags `Paused`, `Granted` and `Ended`, and a private `Gate` object. All blocking goes through `Monitor.Wait` and `Monitor.PulseAll` on that `Gate`, in runtime code that is never rewritten. Hooks find the current thread's state through a `[ThreadStatic]` field.
 
 **Thread wrapper.** `Hooks.NewThread` creates the same `Thread` the program asked for, but its delegate is wrapped:
 
@@ -159,10 +159,13 @@ Only one run is active per process at a time. The tests that run programs turn o
 ```csharp
 interface IStrategy
 {
-    ThreadState PickThread(IReadOnlyList<ThreadState> enabled);  // sorted by thread id
-    ThreadState PickWaiter(IReadOnlyList<ThreadState> waiters);  // in the order they started waiting
+    ManagedThread PickThread(IReadOnlyList<ManagedThread> enabled);  // sorted by thread id
+    ManagedThread PickWaiter(IReadOnlyList<ManagedThread> waiters);  // in the order they started waiting
+    void Recorded(LogEvent e) { }  // every event, right after it is logged; replay checks it here
 }
 ```
+
+The rules for when a thread is enabled, and what each operation does to the model, live in `SchedulerModel`. It has no real threads in it, so the rules are tested on their own, and the runtime only calls it while it holds the turn.
 
 `RandomStrategy` holds one `new Random(runSeed)` and returns `list[random.Next(list.Count)]`. When the list has one entry it doesn't draw.
 
@@ -259,7 +262,7 @@ Unit tests (no rewriting needed):
 
 - `RunLogTests`: writing then reading a log gives the same log; a bad header or version is rejected.
 - `RandomStrategyTests`: the same seed gives the same picks, and every pick comes from the list.
-- `MonitorStateTests`: reentrant enter/exit counts; wait releases the count and restores it; pulse moves one waiter and pulse-all moves all of them; the enabled rules.
+- `SchedulerModelTests`: reentrant enter/exit counts; wait releases the count and restores it; pulse moves one waiter and pulse-all moves all of them; the enabled rules.
 - `ReplayStrategyTests`: picks the logged thread; reports a divergence when the logged thread isn't enabled.
 
 Tests that run the programs (they use the rewritten `RaceFinder.Programs.dll`):
@@ -289,7 +292,7 @@ Each step is one commit, and each leaves `dotnet test` passing.
 
 1. Solution skeleton: `global.json`, the four projects, xUnit, the MSBuild rewrite step (the rewriter copies the DLL unchanged for now), one smoke test.
 2. Run log: `LogEvent`, `RunLog`, `LogWriter`, `LogReader`, tests.
-3. Model and strategies: `ThreadState`, `MonitorState`, enabled rules, `RandomStrategy`, `ReplayStrategy`, tests.
+3. Model and strategies: `ManagedThread`, `MonitorState`, `SchedulerModel` with the enabled rules, `RandomStrategy`, `ReplayStrategy`, tests.
 4. Runtime: `Hooks`, the thread wrapper, the controller loop, handoff, abort, watchdog.
 5. Rewriter: `Monitor` enter/exit/try-enter, synchronized methods, `Wait`/`Pulse`, sites from the PDB.
 6. Rewriter: thread creation, start and join; `volatile`, `Volatile.*`, `Interlocked`; static constructors.
