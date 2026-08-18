@@ -47,26 +47,31 @@ public static class LogWriter
 
         for (var i = 0; i < log.Events.Count; i++)
         {
-            var e = log.Events[i];
-            var columns = new[]
-            {
-                LogText.Int(i + 1),
-                LogText.ThreadName(e.Thread),
-                LogText.EventName(e.Kind),
-                LogText.Field(e.Target, "target"),
-                LogText.Field(e.Site, "site"),
-                LogText.FormatChoice(e.Choice),
-            };
-
-            // Trailing empty columns are left off, so an END line is just "8\tT2\tEND".
-            var count = columns.Length;
-            while (count > 3 && columns[count - 1].Length == 0)
-            {
-                count--;
-            }
-
-            Line(sb, string.Join('\t', columns, 0, count));
+            Line(sb, FormatEvent(i + 1, log.Events[i]));
         }
+    }
+
+    /// <summary>One event line, without the line ending. <paramref name="number"/> counts from 1.</summary>
+    public static string FormatEvent(int number, LogEvent e)
+    {
+        var columns = new[]
+        {
+            LogText.Int(number),
+            LogText.ThreadName(e.Thread),
+            LogText.EventName(e.Kind),
+            LogText.Field(e.Target, "target"),
+            LogText.Field(e.Site, "site"),
+            LogText.FormatChoice(e.Choice),
+        };
+
+        // Trailing empty columns are left off, so an END line is just "8\tT2\tEND".
+        var count = columns.Length;
+        while (count > 3 && columns[count - 1].Length == 0)
+        {
+            count--;
+        }
+
+        return string.Join('\t', columns, 0, count);
     }
 
     private static void Line(StringBuilder sb, string text) => sb.Append(text).Append('\n');
