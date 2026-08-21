@@ -24,5 +24,16 @@ public sealed class ManagedThread
 
     public bool IsPaused => Pending is not null;
 
+    // Set and read only by the runtime, under the scheduler's lock.
+
+    /// <summary>The run this thread belongs to.</summary>
+    internal Scheduler? Run { get; set; }
+
+    /// <summary>The real thread.</summary>
+    internal Thread? Thread { get; set; }
+
+    /// <summary>The step the controller granted, waiting for this thread to pick it up.</summary>
+    internal Step? Granted { get; set; }
+
     public override string ToString() => Name;
 }

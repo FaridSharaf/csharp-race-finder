@@ -1,0 +1,40 @@
+namespace RaceFinder.Runtime;
+
+/// <summary>
+/// What rewritten code calls in place of the thread operations it used to do. Each hook takes the
+/// original arguments plus a site string, such as <c>LostUpdate.Increment:17</c>. Outside a run every
+/// hook just does the original operation, so rewritten code still works on its own.
+/// </summary>
+public static partial class Hooks
+{
+    [ThreadStatic]
+    private static int t_staticConstructorDepth;
+
+    /// <summary>
+    /// True while the thread runs a static constructor. Type initialization holds a runtime lock, so
+    /// a thread must never pause inside one: every hook passes straight through there.
+    /// </summary>
+    internal static bool InStaticConstructor => t_staticConstructorDepth > 0;
+
+    /// <summary>Called at the start of every rewritten static constructor.</summary>
+    public static void CctorEnter() => t_staticConstructorDepth++;
+
+    /// <summary>Called on the way out of every rewritten static constructor, also when it throws.</summary>
+    public static void CctorExit() => t_staticConstructorDepth--;
+
+    private static int Milliseconds(TimeSpan timeout, string name)
+    {
+        var ms = (long)timeout.TotalMilliseconds;
+        return ms is >= Timeout.Infinite and <= int.MaxValue
+            ? (int)ms
+            : throw new ArgumentOutOfRangeException(name, timeout, "The timeout must be -1 ms (infinite) or between 0 and Int32.MaxValue ms.");
+    }
+
+    private static void CheckTimeout(int millisecondsTimeout, string name)
+    {
+        if (millisecondsTimeout < Timeout.Infinite)
+        {
+            throw new ArgumentOutOfRangeException(name, millisecondsTimeout, "The timeout must be -1 (infinite) or non-negative.");
+        }
+    }
+}
