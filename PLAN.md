@@ -78,14 +78,14 @@ Three roles:
 - **Managed threads.** The program's main thread, `T0`, which the controller creates to run `IConcurrentProgram.Run()`, plus every thread created by `new Thread(...)` in rewritten code and started during the run. Ids are handed out in start order: `T0`, `T1`, `T2`, and so on. A run that follows the same schedule gets the same ids, which isn't true of `ManagedThreadId`.
 - **The turn.** At any moment exactly one of them runs: the controller or one managed thread. All the others are blocked inside the runtime.
 
-Each managed thread has a `ManagedThread` (not `ThreadState`, which would clash with `System.Threading.ThreadState`): its id, its `Thread`, its pending operation (kind, target, site), the flags `Paused`, `Granted` and `Ended`, and a private `Gate` object. All blocking goes through `Monitor.Wait` and `Monitor.PulseAll` on that `Gate`, in runtime code that is never rewritten. Hooks find the current thread's state through a `[ThreadStatic]` field.
+Each managed thread has a `ManagedThread` (not `ThreadState`, which would clash with `System.Threading.ThreadState`): its id, its `Thread`, its pending operation (kind, target, site), the step it was granted, and whether it has ended. All blocking goes through `Monitor.Wait` and `Monitor.PulseAll` on one lock per run, held by the `Scheduler`, in runtime code that is never rewritten. A run has only a handful of threads, so waking all of them at each handoff costs little, and with one lock the model, the log and the handoff can't get out of step, and the controller never takes a lock the program might hold. Hooks find the current thread's state through a `[ThreadStatic]` field.
 
 **Thread wrapper.** `Hooks.NewThread` creates the same `Thread` the program asked for, but its delegate is wrapped:
 
 ```
 Begin()                 // register, then pause with pending operation BEGIN
 try   { original delegate }
-catch { record the exception as a failure, unless it is RunAborted }
+catch { record the exception as a failure, unless it is RunAbortedException }
 finally { End() }       // mark ended, log END, wake the controller
 ```
 
@@ -95,8 +95,8 @@ So the scheduler knows exactly when a thread starts and when it ends. It also ca
 
 1. If no run is active, or the thread is inside a static constructor, do the original operation and return.
 2. If a run is active but the thread isn't managed (a thread pool thread, a timer, a finalizer), record a tool error ("unmanaged thread in rewritten code") and pass through.
-3. Set the pending operation and `Paused`, then `PulseAll` on the `Gate` and wait on it until `Granted` is true.
-4. On waking, clear `Granted`. If the run is being aborted, throw `RunAborted` so the thread unwinds and ends. If not, do the real operation and return.
+3. Set the pending operation, give the turn back to the controller, `PulseAll` on the run's lock and wait on it until the controller hands this thread the turn.
+4. On waking, take the granted step. If the run is being aborted, throw `RunAbortedException` so the thread unwinds and ends. If not, do the real operation and return.
 
 **The controller loop:**
 
@@ -111,8 +111,8 @@ loop:
   if the event count reached MaxSteps: abort the run
   t = strategy.PickThread(enabled)    // seeded Random, or the log when replaying
   apply t's operation to the model (e.g. mark the monitor owned) and log it
-  grant t: clear Paused, set Granted, PulseAll on t's Gate
-  wait on t's Gate until t pauses again or ends (watchdog: 10 s)
+  grant t: give it the turn and the step, PulseAll on the lock
+  wait on the lock until t pauses again or ends (watchdog: 10 s)
 ```
 
 **When a pending operation can go ahead:**
@@ -127,20 +127,22 @@ loop:
 | `JOIN t` | `t` has ended (a timed join is always enabled, and returns false if `t` hasn't ended) |
 | `BEGIN`, `START`, `VREAD`, `VWRITE`, `ATOMIC` | always |
 
-**Start.** The parent's pending operation is `START`. Once it is granted, `Hooks.ThreadStart` gives the child the next id and calls the real `Start()`. The parent then waits on the child's `Gate` until the child pauses at `BEGIN`. That takes only a moment, since the child has run nothing but the wrapper so far. Waiting here means the child is in the enabled set at the controller's next decision. When the child's own code runs first is a scheduling decision, as with any other operation. A thread that wasn't made through `Hooks.NewThread` (created in code that wasn't rewritten) can't be managed, so starting it during a run is a tool error.
+**Start.** The parent's pending operation is `START`. Once it is granted, `Hooks.ThreadStart` gives the child the next id and calls the real `Start()`. The parent then waits on the lock until the child pauses at `BEGIN`. That takes only a moment, since the child has run nothing but the wrapper so far. Waiting here means the child is in the enabled set at the controller's next decision. When the child's own code runs first is a scheduling decision, as with any other operation. A thread that wasn't made through `Hooks.NewThread` (created in code that wasn't rewritten) can't be managed, so starting it during a run is a tool error.
 
-**Wait.** `Hooks.MonitorWait(obj)` runs while the thread has the turn and holds the monitor. If `Monitor.IsEntered(obj)` is false, it throws `SynchronizationLockException`, as .NET would. Otherwise it saves the model's hold count, marks the monitor free in the model, adds the thread to the model's wait queue for `obj`, and logs `WAIT`. Its pending operation becomes `WAKE obj`. It then pauses inside a real wait loop, `while (!Granted) Monitor.Wait(obj)`. The real `Wait` releases the real monitor, so the next thread can take it. If the next thread reaches `Enter` first, it blocks for a moment until the waiting thread is inside `Monitor.Wait`.
-To give the turn back to a waiting thread, the controller restores the hold count in the model and runs `lock (obj) { t.Granted = true; Monitor.PulseAll(obj); }`. Any other threads waiting on `obj` wake up as well, see that their own `Granted` is false, and wait again. When `Monitor.Wait` returns, the runtime has restored the real hold count.
+**Wait.** `Hooks.MonitorWait(obj)` runs while the thread has the turn. If `Monitor.IsEntered(obj)` is false, it throws `SynchronizationLockException`, as .NET would. The real `Monitor.Wait` is not called. The hook does what it does, in steps the scheduler controls: it exits the real monitor as many times as the model says the thread entered it, marks the monitor free in the model, adds the thread to the model's wait queue for `obj`, and logs `WAIT`. Its pending operation becomes `WAKE obj`, and it waits for its turn like at any other scheduling point. When it is picked, the model gives it the monitor back with the old count, and the hook enters the real monitor that many times. Nobody else can hold the real monitor at that point, so the enters never block. If the real monitor is still held after the exits, the thread entered it in code the rewriter didn't see, which is a tool error.
+This is simpler than the real `Wait` plus waking threads with `lock (obj) { PulseAll }`: the controller never has to take a lock the program uses, so there is no lock order between the two to get wrong.
 
-**Pulse.** `Hooks.MonitorPulse(obj)` checks that the monitor is held. It then moves one thread from the model's wait queue to "pulsed". When several threads are waiting, the choice of which one is a decision: the strategy makes it and the log records it. `PulseAll` moves every waiting thread. Neither one is a scheduling point. The real `Pulse` isn't called, because the scheduler wakes waiting threads itself as described above.
+**Pulse.** `Hooks.MonitorPulse(obj)` checks that the monitor is held. It then moves one thread from the model's wait queue to "pulsed". When several threads are waiting, the choice of which one is a decision: the strategy makes it and the log records it. `PulseAll` moves every waiting thread. Neither one is a scheduling point. The real `Pulse` isn't called, because no thread is inside a real `Monitor.Wait`.
 
 **Join.** `JOIN t` is enabled once `t` has ended. The hook then calls the real `t.Join()`, which returns right away, since `t` only has the end of the wrapper left to run.
 
-**Abort.** A run can end early because of a failure, a deadlock, the step limit or the watchdog. The controller then sets the run's abort flag and grants every paused thread; threads inside `Monitor.Wait` are woken with `PulseAll`. Each one throws `RunAborted` from its hook and unwinds, and the `finally` blocks of its `lock` statements still run. The next run doesn't start until every managed thread has ended. If one doesn't end within the watchdog time, exploration stops with a tool error and the thread's stack trace, so no threads leak into the next run.
+**Abort.** A run can end early because of a failure, a deadlock, the step limit or the watchdog. The controller then sets the run's abort flag and wakes every paused thread with `PulseAll`. Each one throws `RunAbortedException` from its hook and unwinds, and the `finally` blocks of its `lock` statements still run. A thread aborted at `WAKE` doesn't take its monitor back, so `Hooks.MonitorExit` skips the real exit while aborting when the thread doesn't hold the monitor. Events after the abort aren't logged: the threads now unwind at the same time, in no fixed order. The next run doesn't start until every managed thread has ended. If one doesn't end within the watchdog time, the run ends as a tool error naming the thread. .NET can't stop or inspect another thread, so a stuck thread is left behind. Every managed thread is a background thread, so it can't keep the process alive, and its hooks pass straight through once its run is over, so it can't disturb the next run.
 
-**Watchdog.** A granted thread has 10 seconds (configurable) to pause or end. If it doesn't, the run stops with a tool error and the thread's stack trace. This catches code that blocks on something Milestone 1 doesn't see (a wait handle, I/O, a framework lock held around a callback into user code) and loops that never reach a scheduling point.
+**Watchdog.** A granted thread has 10 seconds (configurable) to pause or end. If it doesn't, the run stops with a tool error naming the thread and the last event it logged. (.NET has no way to get another thread's stack trace.) This catches code that blocks on something Milestone 1 doesn't see (a wait handle, I/O, a framework lock held around a callback into user code) and loops that never reach a scheduling point.
 
-Only one run is active per process at a time. The tests that run programs turn off xUnit's parallel execution.
+Only one run is active per process at a time: `Scheduler.Run` serializes them. The test project turns off xUnit's parallel execution, because a test calling hooks outside a run while another test's run is active would look like an unmanaged thread to that run.
+
+T0 pauses at `BEGIN` like every other thread, so every log starts with `1  T0  BEGIN  of 1`.
 
 ## 3. Run outcomes
 
