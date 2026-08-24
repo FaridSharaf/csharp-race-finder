@@ -22,6 +22,12 @@ public static partial class Hooks
     /// <summary>Called on the way out of every rewritten static constructor, also when it throws.</summary>
     public static void CctorExit() => t_staticConstructorDepth--;
 
+    /// <summary>
+    /// <c>Type.GetTypeFromHandle</c>, for the lock a rewritten static synchronized method takes.
+    /// It lives here so rewritten code only needs references to RaceFinder, not to the framework.
+    /// </summary>
+    public static Type TypeFromHandle(RuntimeTypeHandle handle) => Type.GetTypeFromHandle(handle)!;
+
     private static int Milliseconds(TimeSpan timeout, string name)
     {
         var ms = (long)timeout.TotalMilliseconds;
