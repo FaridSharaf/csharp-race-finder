@@ -5,17 +5,35 @@ using Mono.Cecil.Rocks;
 namespace RaceFinder.Rewriter;
 
 /// <summary>
-/// Rewrites one method body: synchronized methods get an explicit lock, and every call that has a
-/// hook is replaced by a call to that hook with the site appended.
+/// Rewrites one method body so every thread interaction goes through a hook:
+/// <list type="bullet">
+/// <item>synchronized methods get an explicit lock;</item>
+/// <item>calls (and <c>new Thread</c>) that have a hook become calls to that hook, with the site appended;</item>
+/// <item><c>Volatile.Read/Write</c> and <c>Interlocked</c> calls get a hook call in front of them.</item>
+/// </list>
+/// New code always takes over the original first instruction, so jumps and try boundaries that pointed
+/// at it land at the start of the new code.
 /// </summary>
 public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
 {
-    /// <summary>Counts of what was changed, for the tool's summary line.</summary>
+    private const string VolatileType = "System.Threading.Volatile";
+    private const string InterlockedType = "System.Threading.Interlocked";
+
+    private MethodReference? _volatileRead;
+    private MethodReference? _volatileWrite;
+    private MethodReference? _atomic;
+
     public int Calls { get; private set; }
 
     public int Synchronized { get; private set; }
 
     public List<string> Warnings { get; } = [];
+
+    private MethodReference VolatileReadHook => _volatileRead ??= Import("VolatileRead", "System.Object", "System.String", "System.String");
+
+    private MethodReference VolatileWriteHook => _volatileWrite ??= Import("VolatileWrite", "System.Object", "System.String", "System.String");
+
+    private MethodReference AtomicHook => _atomic ??= Import("Atomic", "System.String", "System.String");
 
     public void Rewrite(MethodDefinition method)
     {
@@ -25,6 +43,8 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
         }
 
         var sites = new Sites(method);
+        var original = method.Body.Instructions.ToList();
+        var fieldNames = FindAtomicFields(original);
         method.Body.SimplifyMacros();
 
         if ((method.ImplAttributes & MethodImplAttributes.Synchronized) != 0)
@@ -40,61 +60,134 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
             }
         }
 
-        ReplaceCalls(method, sites);
+        var il = method.Body.GetILProcessor();
+        foreach (var instruction in original)
+        {
+            if (instruction.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj && instruction.Operand is MethodReference target)
+            {
+                RewriteCall(il, instruction, target, sites.At(instruction), fieldNames);
+            }
+        }
+
         method.Body.OptimizeMacros();
     }
 
-    private void ReplaceCalls(MethodDefinition method, Sites sites)
+    // ---- Calls ----
+
+    private void RewriteCall(ILProcessor il, Instruction instruction, MethodReference target, string site, Dictionary<Instruction, string> fieldNames)
     {
-        var il = method.Body.GetILProcessor();
-        foreach (var instruction in method.Body.Instructions.ToList())
+        if (hooks.For(target) is { } hook)
+        {
+            if (instruction.Previous is { OpCode.Code: Code.Tail } tail)
+            {
+                tail.OpCode = OpCodes.Nop;
+            }
+
+            // ldstr site; call hook. The hook takes the same arguments plus the site.
+            Replace(il, instruction, il.Create(OpCodes.Ldstr, site), il.Create(OpCodes.Call, module.ImportReference(hook)));
+            Calls++;
+            return;
+        }
+
+        if (!fieldNames.TryGetValue(instruction, out var fieldName))
+        {
+            return;
+        }
+
+        // A hook in front of the call that leaves the stack as it was; the real call stays.
+        var call = il.Create(instruction.OpCode, target);
+        if (target.DeclaringType.FullName == VolatileType)
+        {
+            var hookMethod = target.Name == "Read" ? VolatileReadHook : VolatileWriteHook;
+            Replace(il, instruction, il.Create(OpCodes.Ldnull), il.Create(OpCodes.Ldstr, fieldName), il.Create(OpCodes.Ldstr, site), il.Create(OpCodes.Call, hookMethod), call);
+        }
+        else
+        {
+            Replace(il, instruction, il.Create(OpCodes.Ldstr, fieldName), il.Create(OpCodes.Ldstr, site), il.Create(OpCodes.Call, AtomicHook), call);
+        }
+
+        Calls++;
+    }
+
+    /// <summary>
+    /// The field each <c>Volatile.Read/Write</c> or <c>Interlocked</c> call works on, read before the
+    /// body changes. Calls whose first argument isn't a field address are named after the call instead.
+    /// </summary>
+    private static Dictionary<Instruction, string> FindAtomicFields(List<Instruction> instructions)
+    {
+        var names = new Dictionary<Instruction, string>();
+        foreach (var instruction in instructions)
         {
             if (instruction.OpCode.Code is not (Code.Call or Code.Callvirt) || instruction.Operand is not MethodReference target)
             {
                 continue;
             }
 
-            if (hooks.For(target) is not { } hook)
+            var type = target.DeclaringType.FullName;
+            var isVolatile = type == VolatileType && target.Name is "Read" or "Write";
+            var isInterlocked = type == InterlockedType;
+            if (!(isVolatile || isInterlocked) || target.Parameters.Count == 0 || !target.Parameters[0].ParameterType.IsByReference)
             {
                 continue;
             }
 
-            if (instruction.Previous is { OpCode.Code: Code.Tail } tail)
-            {
-                // A tail call into a hook would be fine, but keep the hook's frame simple to reason about.
-                tail.OpCode = OpCodes.Nop;
-            }
-
-            // The original instruction becomes the ldstr, so jumps and try boundaries that pointed
-            // at the call now point at the start of the new code.
-            var site = sites.At(instruction);
-            instruction.OpCode = OpCodes.Ldstr;
-            instruction.Operand = site;
-            il.InsertAfter(instruction, il.Create(OpCodes.Call, module.ImportReference(hook)));
-            Calls++;
+            names[instruction] = StackScan.FirstArgumentField(instruction, target) is { } field
+                ? FieldName(field)
+                : $"{type}.{target.Name}";
         }
+
+        return names;
     }
+
+    private static string FieldName(FieldReference field) => $"{Sites.TypeName(field.DeclaringType.GetElementType())}.{field.Name}";
+
+    // ---- Wrapping a whole body ----
 
     /// <summary>
     /// <c>[MethodImpl(Synchronized)]</c> makes the runtime take the monitor before the body starts,
-    /// with no point to stop the thread first. So the flag is cleared and the body is wrapped the
-    /// way <c>lock</c> compiles, calling the monitor hooks directly:
+    /// with no point to stop the thread first. So the flag is cleared and the body is wrapped the way
+    /// <c>lock</c> compiles, calling the monitor hooks directly:
     /// <code>
     /// object l = this (or typeof(T)); bool taken = false;
     /// try { Hooks.MonitorEnter(l, ref taken, site); body } finally { if (taken) Hooks.MonitorExit(l, site); }
     /// </code>
-    /// Every <c>ret</c> in the body becomes a <c>leave</c> to a single return at the end.
     /// </summary>
     private void WrapInLock(MethodDefinition method, Sites sites)
     {
         method.ImplAttributes &= ~MethodImplAttributes.Synchronized;
-
-        var body = method.Body;
-        var il = body.GetILProcessor();
         var lockObject = new VariableDefinition(module.TypeSystem.Object);
         var taken = new VariableDefinition(module.TypeSystem.Boolean);
-        body.Variables.Add(lockObject);
-        body.Variables.Add(taken);
+        method.Body.Variables.Add(lockObject);
+        method.Body.Variables.Add(taken);
+        var enter = Import("MonitorEnter", "System.Object", "System.Boolean&", "System.String");
+        var exit = Import("MonitorExit", "System.Object", "System.String");
+        var typeFromHandle = Import("TypeFromHandle", "System.RuntimeTypeHandle");
+
+        WrapInTryFinally(
+            method,
+            before: il => method.IsStatic
+                ? [il.Create(OpCodes.Ldtoken, SelfType(method.DeclaringType)), il.Create(OpCodes.Call, typeFromHandle), il.Create(OpCodes.Stloc, lockObject), il.Create(OpCodes.Ldc_I4_0), il.Create(OpCodes.Stloc, taken)]
+                : [il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Stloc, lockObject), il.Create(OpCodes.Ldc_I4_0), il.Create(OpCodes.Stloc, taken)],
+            tryPrologue: il => [il.Create(OpCodes.Ldloc, lockObject), il.Create(OpCodes.Ldloca, taken), il.Create(OpCodes.Ldstr, sites.First), il.Create(OpCodes.Call, enter)],
+            inFinally: il =>
+            {
+                var skip = il.Create(OpCodes.Nop);
+                return [il.Create(OpCodes.Ldloc, taken), il.Create(OpCodes.Brfalse, skip), il.Create(OpCodes.Ldloc, lockObject), il.Create(OpCodes.Ldstr, sites.Last), il.Create(OpCodes.Call, exit), skip];
+            });
+    }
+
+    /// <summary>
+    /// Wraps the whole body: <c>before; try { tryPrologue; body } finally { inFinally }</c>. Every
+    /// <c>ret</c> in the body becomes a <c>leave</c> to a single return after the finally.
+    /// </summary>
+    private void WrapInTryFinally(
+        MethodDefinition method,
+        Func<ILProcessor, List<Instruction>> before,
+        Func<ILProcessor, List<Instruction>> tryPrologue,
+        Func<ILProcessor, List<Instruction>> inFinally)
+    {
+        var body = method.Body;
+        var il = body.GetILProcessor();
         body.InitLocals = true;
 
         VariableDefinition? result = null;
@@ -105,8 +198,6 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
         }
 
         var original = body.Instructions.ToList();
-
-        // The single exit: load the result (if any) and return.
         var exit = result is null ? il.Create(OpCodes.Ret) : il.Create(OpCodes.Ldloc, result);
         foreach (var ret in original.Where(i => i.OpCode.Code == Code.Ret))
         {
@@ -123,56 +214,58 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
             }
         }
 
-        // Prologue: pick the lock object, then enter inside the try.
+        // A jump to the first instruction stays inside the try, as it was inside the body.
         var first = original[0];
-        var prologue = new List<Instruction>();
-        if (method.IsStatic)
-        {
-            prologue.Add(il.Create(OpCodes.Ldtoken, SelfType(method.DeclaringType)));
-            prologue.Add(il.Create(OpCodes.Call, module.ImportReference(hooks.Get("TypeFromHandle", "System.RuntimeTypeHandle"))));
-        }
-        else
-        {
-            prologue.Add(il.Create(OpCodes.Ldarg_0));
-        }
-
-        prologue.Add(il.Create(OpCodes.Stloc, lockObject));
-        prologue.Add(il.Create(OpCodes.Ldc_I4_0));
-        prologue.Add(il.Create(OpCodes.Stloc, taken));
-        var tryStart = il.Create(OpCodes.Ldloc, lockObject);
-        prologue.Add(tryStart);
-        prologue.Add(il.Create(OpCodes.Ldloca, taken));
-        prologue.Add(il.Create(OpCodes.Ldstr, sites.First));
-        prologue.Add(il.Create(OpCodes.Call, module.ImportReference(hooks.Get("MonitorEnter", "System.Object", "System.Boolean&", "System.String"))));
-        foreach (var instruction in prologue)
+        var prologue = tryPrologue(il);
+        var tryStart = prologue.FirstOrDefault() ?? first;
+        foreach (var instruction in before(il).Concat(prologue))
         {
             il.InsertBefore(first, instruction);
         }
 
-        // finally { if (taken) Hooks.MonitorExit(lockObject, site); }
-        var endFinally = il.Create(OpCodes.Endfinally);
-        var handlerStart = il.Create(OpCodes.Ldloc, taken);
-        il.Append(handlerStart);
-        il.Append(il.Create(OpCodes.Brfalse, endFinally));
-        il.Append(il.Create(OpCodes.Ldloc, lockObject));
-        il.Append(il.Create(OpCodes.Ldstr, sites.Last));
-        il.Append(il.Create(OpCodes.Call, module.ImportReference(hooks.Get("MonitorExit", "System.Object", "System.String"))));
-        il.Append(endFinally);
+        var handler = inFinally(il);
+        handler.Add(il.Create(OpCodes.Endfinally));
+        foreach (var instruction in handler)
+        {
+            il.Append(instruction);
+        }
+
         il.Append(exit);
         if (result is not null)
         {
             il.Append(il.Create(OpCodes.Ret));
         }
 
-        // The new handler encloses all existing ones, so it goes last in the table.
+        // Nop markers inside the handler (jump targets) are fine as they are; the new handler encloses
+        // all existing ones, so it goes last in the table.
         body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Finally)
         {
             TryStart = tryStart,
-            TryEnd = handlerStart,
-            HandlerStart = handlerStart,
+            TryEnd = handler[0],
+            HandlerStart = handler[0],
             HandlerEnd = exit,
         });
     }
+
+    // ---- Helpers ----
+
+    /// <summary>
+    /// Turns <paramref name="original"/> into the first of <paramref name="code"/> and inserts the rest
+    /// after it, so whatever pointed at the original instruction now points at the new code.
+    /// </summary>
+    private static void Replace(ILProcessor il, Instruction original, params Instruction[] code)
+    {
+        original.OpCode = code[0].OpCode;
+        original.Operand = code[0].Operand;
+        var last = original;
+        foreach (var instruction in code.Skip(1))
+        {
+            il.InsertAfter(last, instruction);
+            last = instruction;
+        }
+    }
+
+    private MethodReference Import(string name, params string[] parameterTypes) => module.ImportReference(hooks.Get(name, parameterTypes));
 
     /// <summary>The type itself as seen from inside it: <c>Foo&lt;T&gt;</c> rather than the open <c>Foo`1</c>.</summary>
     private static TypeReference SelfType(TypeDefinition type)
