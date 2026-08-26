@@ -6,7 +6,8 @@ namespace RaceFinder.Rewriter;
 /// The hook methods in RaceFinder.dll, and which framework call each one replaces. A hook
 /// replaces a call when it is named after it and takes the same parameters plus a trailing site
 /// string: <c>Monitor.Enter(object, ref bool)</c> becomes <c>Hooks.MonitorEnter(object, ref bool, string)</c>.
-/// For an instance method the hook also takes the instance first.
+/// For an instance method the hook also takes the instance first, and a constructor is replaced by a
+/// hook that returns the new object: <c>new Thread(start)</c> becomes <c>Hooks.NewThread(start, string)</c>.
 /// </summary>
 public sealed class HookSet
 {
@@ -23,6 +24,8 @@ public sealed class HookSet
         Rewritten = raceFinder.GetType(RewrittenAttribute) ?? throw new InvalidOperationException($"{raceFinder.FileName} has no {RewrittenAttribute}");
 
         Replace("System.Threading.Monitor", "Monitor", instance: false);
+        Replace("System.Threading.Thread", "Thread", instance: true);
+        ReplaceConstructor("System.Threading.Thread", "NewThread");
     }
 
     public ModuleDefinition RaceFinder { get; }
@@ -62,6 +65,20 @@ public sealed class HookSet
             }
 
             _replacements.Add(Key(declaringType, hook.Name[prefix.Length..], parameters, hook.ReturnType.FullName), hook);
+        }
+    }
+
+    /// <summary><c>newobj T::.ctor(args)</c> becomes <c>call T hook(args, string)</c>, which leaves the same value on the stack.</summary>
+    private void ReplaceConstructor(string type, string hookName)
+    {
+        foreach (var hook in _hooks.Methods.Where(m => m.IsPublic && m.IsStatic && m.Name == hookName && m.ReturnType.FullName == type))
+        {
+            var parameters = hook.Parameters.Select(p => p.ParameterType.FullName).ToList();
+            if (parameters.Count > 0 && parameters[^1] == "System.String")
+            {
+                parameters.RemoveAt(parameters.Count - 1);
+                _replacements.Add(Key(type, ".ctor", parameters, "System.Void"), hook);
+            }
         }
     }
 
