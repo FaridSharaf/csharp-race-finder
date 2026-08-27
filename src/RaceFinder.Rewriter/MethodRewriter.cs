@@ -7,6 +7,7 @@ namespace RaceFinder.Rewriter;
 /// <summary>
 /// Rewrites one method body so every thread interaction goes through a hook:
 /// <list type="bullet">
+/// <item>static constructors are marked, so nothing inside them is scheduled;</item>
 /// <item>synchronized methods get an explicit lock;</item>
 /// <item>calls (and <c>new Thread</c>) that have a hook become calls to that hook, with the site appended;</item>
 /// <item><c>Volatile.Read/Write</c> and <c>Interlocked</c> calls get a hook call in front of them;</item>
@@ -30,6 +31,8 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
 
     public int Synchronized { get; private set; }
 
+    public int StaticConstructors { get; private set; }
+
     public List<string> Warnings { get; } = [];
 
     private MethodReference VolatileReadHook => _volatileRead ??= Import("VolatileRead", "System.Object", "System.String", "System.String");
@@ -49,6 +52,12 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
         var original = method.Body.Instructions.ToList();
         var fieldNames = FindAtomicFields(original);
         method.Body.SimplifyMacros();
+
+        if (method.IsConstructor && method.IsStatic)
+        {
+            WrapStaticConstructor(method);
+            StaticConstructors++;
+        }
 
         if ((method.ImplAttributes & MethodImplAttributes.Synchronized) != 0)
         {
@@ -202,6 +211,18 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
     private static string FieldName(FieldReference field) => $"{Sites.TypeName(field.DeclaringType.GetElementType())}.{field.Name}";
 
     // ---- Wrapping a whole body ----
+
+    /// <summary>Static constructors run with every hook passing through: <c>CctorEnter(); try { body } finally { CctorExit(); }</c>.</summary>
+    private void WrapStaticConstructor(MethodDefinition method)
+    {
+        var enter = Import("CctorEnter");
+        var exit = Import("CctorExit");
+        WrapInTryFinally(
+            method,
+            before: il => [il.Create(OpCodes.Call, enter)],
+            tryPrologue: _ => [],
+            inFinally: il => [il.Create(OpCodes.Call, exit)]);
+    }
 
     /// <summary>
     /// <c>[MethodImpl(Synchronized)]</c> makes the runtime take the monitor before the body starts,

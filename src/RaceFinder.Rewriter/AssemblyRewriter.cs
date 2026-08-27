@@ -69,6 +69,6 @@ public static class AssemblyRewriter
             Console.Error.WriteLine($"racefinder-rewrite: warning: {warning}");
         }
 
-        return $"{rewriter.Calls} calls and {rewriter.Synchronized} synchronized methods rewritten";
+        return $"{rewriter.Calls} calls, {rewriter.Fields} volatile field accesses, {rewriter.Synchronized} synchronized methods and {rewriter.StaticConstructors} static constructors rewritten";
     }
 }
