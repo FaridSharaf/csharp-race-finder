@@ -9,7 +9,8 @@ namespace RaceFinder.Rewriter;
 /// <list type="bullet">
 /// <item>synchronized methods get an explicit lock;</item>
 /// <item>calls (and <c>new Thread</c>) that have a hook become calls to that hook, with the site appended;</item>
-/// <item><c>Volatile.Read/Write</c> and <c>Interlocked</c> calls get a hook call in front of them.</item>
+/// <item><c>Volatile.Read/Write</c> and <c>Interlocked</c> calls get a hook call in front of them;</item>
+/// <item>accesses to <c>volatile</c> fields get a hook call in front of them.</item>
 /// </list>
 /// New code always takes over the original first instruction, so jumps and try boundaries that pointed
 /// at it land at the start of the new code.
@@ -24,6 +25,8 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
     private MethodReference? _atomic;
 
     public int Calls { get; private set; }
+
+    public int Fields { get; private set; }
 
     public int Synchronized { get; private set; }
 
@@ -66,6 +69,10 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
             if (instruction.OpCode.Code is Code.Call or Code.Callvirt or Code.Newobj && instruction.Operand is MethodReference target)
             {
                 RewriteCall(il, instruction, target, sites.At(instruction), fieldNames);
+            }
+            else if (instruction.OpCode.Code == Code.Volatile && instruction.Next?.Operand is FieldReference field)
+            {
+                RewriteVolatileField(method, il, instruction, field, sites.At(instruction));
             }
         }
 
@@ -137,6 +144,59 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
         }
 
         return names;
+    }
+
+    // ---- Volatile fields ----
+
+    /// <summary>
+    /// <c>volatile. ldfld/stfld/ldsfld/stsfld</c>: a hook call goes in front of the prefix, with the object
+    /// that owns the field (null for a static field or a field of a struct). For <c>stfld</c> the value is
+    /// put in a local first, so the object under it can be passed to the hook.
+    /// </summary>
+    private void RewriteVolatileField(MethodDefinition method, ILProcessor il, Instruction prefix, FieldReference field, string site)
+    {
+        var access = prefix.Next;
+        var write = access.OpCode.Code is Code.Stfld or Code.Stsfld;
+        var hook = write ? VolatileWriteHook : VolatileReadHook;
+        var hasObject = access.OpCode.Code is Code.Ldfld or Code.Stfld && !field.DeclaringType.IsValueType;
+        var name = il.Create(OpCodes.Ldstr, FieldName(field));
+        var at = il.Create(OpCodes.Ldstr, site);
+        var call = il.Create(OpCodes.Call, hook);
+        var newPrefix = il.Create(OpCodes.Volatile);
+
+        if (!hasObject)
+        {
+            Replace(il, prefix, il.Create(OpCodes.Ldnull), name, at, call, newPrefix);
+        }
+        else if (!write)
+        {
+            Replace(il, prefix, il.Create(OpCodes.Dup), name, at, call, newPrefix);
+        }
+        else
+        {
+            var value = new VariableDefinition(FieldType(field));
+            method.Body.Variables.Add(value);
+            Replace(il, prefix, il.Create(OpCodes.Stloc, value), il.Create(OpCodes.Dup), name, at, call, il.Create(OpCodes.Ldloc, value), newPrefix);
+        }
+
+        Fields++;
+    }
+
+    /// <summary>The field's type as seen at the access: <c>T</c> filled in, the volatile modifier dropped.</summary>
+    private TypeReference FieldType(FieldReference field)
+    {
+        var type = field.FieldType;
+        while (type is RequiredModifierType or OptionalModifierType)
+        {
+            type = ((TypeSpecification)type).ElementType;
+        }
+
+        if (type is GenericParameter { Type: GenericParameterType.Type } parameter && field.DeclaringType is GenericInstanceType instance)
+        {
+            type = instance.GenericArguments[parameter.Position];
+        }
+
+        return module.ImportReference(type);
     }
 
     private static string FieldName(FieldReference field) => $"{Sites.TypeName(field.DeclaringType.GetElementType())}.{field.Name}";
