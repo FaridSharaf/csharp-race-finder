@@ -1,17 +1,12 @@
-using RaceFinder.Runtime;
-
 namespace RaceFinder.Programs.RewriteChecks;
 
-/// <summary>
-/// Starts and joins threads through the hooks by hand. Thread creation isn't rewritten yet, and
-/// these programs only check what the rewriter does to locks and monitors.
-/// </summary>
+/// <summary>Plain thread code; the rewriter turns it into hook calls.</summary>
 internal static class Threads
 {
     public static Thread Start(Action body)
     {
-        var thread = Hooks.NewThread(() => body(), "Threads.Start:1");
-        Hooks.ThreadStart(thread, "Threads.Start:2");
+        var thread = new Thread(() => body());
+        thread.Start();
         return thread;
     }
 
@@ -19,7 +14,7 @@ internal static class Threads
     {
         foreach (var thread in threads)
         {
-            Hooks.ThreadJoin(thread, "Threads.Join:1");
+            thread.Join();
         }
     }
 }
