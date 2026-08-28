@@ -41,6 +41,20 @@ public class RewriteTests
 
     private static int Line(string site) => int.Parse(site[(site.LastIndexOf(':') + 1)..]);
 
+    /// <summary>The build output of RaceFinder.Programs before the rewriter ran on it.</summary>
+    private static string UnrewrittenPrograms()
+    {
+#if DEBUG
+        const string configuration = "Debug";
+#else
+        const string configuration = "Release";
+#endif
+        var path = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "RaceFinder.Programs", "obj", configuration, "net10.0", "RaceFinder.Programs.dll"));
+        Assert.True(File.Exists(path), $"the unrewritten build output is missing: {path}");
+        return path;
+    }
+
     /// <summary>Copies an assembly with its PDB and RaceFinder.dll into a new temp folder.</summary>
     private static string CopyToTemp(string dll)
     {
@@ -84,14 +98,7 @@ public class RewriteTests
     [Fact]
     public void Rewriting_is_deterministic()
     {
-#if DEBUG
-        const string configuration = "Debug";
-#else
-        const string configuration = "Release";
-#endif
-        var original = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory, "..", "..", "..", "..", "RaceFinder.Programs", "obj", configuration, "net10.0", "RaceFinder.Programs.dll"));
-        Assert.True(File.Exists(original), $"the unrewritten build output is missing: {original}");
+        var original = UnrewrittenPrograms();
 
         // The PDB path is written into the DLL, so both runs rewrite the same file in the same place.
         var copy = CopyToTemp(original);
@@ -125,6 +132,17 @@ public class RewriteTests
         new SynchronizedCounter(useStatic: false).Run();
         new SynchronizedCounter(useStatic: true).Run();
         new MonitorBuffer(pulseAll: true).Run();
+    }
+
+    [Fact]
+    public void The_rewriter_reports_what_it_changed()
+    {
+        var original = UnrewrittenPrograms();
+        var copy = CopyToTemp(original);
+
+        var result = AssemblyRewriter.Rewrite(copy);
+
+        Assert.Matches(@"^\d+ calls, \d+ volatile field accesses, 2 synchronized methods and \d+ static constructors rewritten$", result);
     }
 
     [Fact]
