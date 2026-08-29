@@ -4,7 +4,7 @@ using RaceFinder.Runtime;
 namespace RaceFinder;
 
 /// <summary>
-/// The entry point: explore many thread orders of a program.
+/// The entry points: explore many thread orders of a program, and replay a run from its log.
 /// The program's assembly must have been rewritten, so its thread operations reach the scheduler.
 /// </summary>
 public static class Finder
@@ -55,12 +55,46 @@ public static class Finder
         return new RunResult(program.Name, options.Seed, options.MaxRuns, null, null);
     }
 
+    /// <summary>
+    /// Runs the program once, making the same decisions as the logged run. Every event is checked
+    /// against the log; the run is reproduced only if they all match and it ends the same way
+    /// (kind, thread, exception type and site; the message may differ).
+    /// </summary>
+    public static ReplayResult Replay(Func<IConcurrentProgram> factory, RunLog log, RunOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(log);
+
+        var program = new ProgramName(factory);
+        var report = Scheduler.Run(program.Factory, new ReplayStrategy(log), options);
+
+        if (program.Name != log.Program)
+        {
+            return new ReplayResult(ToolError($"the log is for {log.Program}, but the program is {program.Name}"), report.Events);
+        }
+
+        if (report.Outcome.Kind == OutcomeKind.ToolError || report.Outcome.SameAs(log.Outcome))
+        {
+            return new ReplayResult(report.Outcome, report.Events);
+        }
+
+        return new ReplayResult(
+            ToolError($"replay ended as {LogText.FormatOutcome(report.Outcome)}, but the log ended as {LogText.FormatOutcome(log.Outcome)}"),
+            report.Events);
+    }
+
+    /// <summary>Replays a log file written by <see cref="Explore"/>, here or on another machine.</summary>
+    public static ReplayResult Replay(Func<IConcurrentProgram> factory, string logPath, RunOptions? options = null) =>
+        Replay(factory, LogReader.ReadFile(logPath), options);
+
     /// <summary><c>&lt;Type&gt;-seed&lt;seed&gt;-run&lt;k&gt;.log</c>, with the type's name without its namespace.</summary>
     public static string FileName(RunLog log)
     {
         var name = log.Program[(log.Program.LastIndexOf('.') + 1)..].Replace('+', '.');
         return $"{name}-seed{LogText.Int(log.Seed)}-run{LogText.Int(log.Run)}.log";
     }
+
+    private static Outcome ToolError(string message) => new(OutcomeKind.ToolError, Message: message);
 
     /// <summary>Wraps the factory to learn the program's type name from the instance it makes.</summary>
     private sealed class ProgramName(Func<IConcurrentProgram> factory)
