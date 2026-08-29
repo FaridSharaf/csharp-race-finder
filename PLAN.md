@@ -10,7 +10,7 @@ This is the design for Milestone 1 only. It covers a rewriter that routes thread
 global.json
 RaceFinder.sln
 src/RaceFinder/                 class library, no dependencies
-  RaceFinder.cs                 Explore(...) and Replay(...), the entry points
+  Finder.cs                     Finder.Explore(...) and Finder.Replay(...), the entry points
   IConcurrentProgram.cs, Check.cs, ExploreOptions.cs, RunResult.cs, Outcome.cs
   Runtime/   Hooks (called by rewritten code), Scheduler, SchedulerModel, ManagedThread, MonitorState,
              IStrategy, RandomStrategy, ReplayStrategy
@@ -76,7 +76,7 @@ One effect of this is that a race on plain fields alone can't be found yet. In `
 
 Three roles:
 
-- **Controller.** The thread that calls `RaceFinder.Explore` or `Replay`, usually the xUnit test thread. It runs the scheduling loop and is never a managed thread.
+- **Controller.** The thread that calls `Finder.Explore` or `Finder.Replay`, usually the xUnit test thread. It runs the scheduling loop and is never a managed thread.
 - **Managed threads.** The program's main thread, `T0`, which the controller creates to run `IConcurrentProgram.Run()`, plus every thread created by `new Thread(...)` in rewritten code and started during the run. Ids are handed out in start order: `T0`, `T1`, `T2`, and so on. A run that follows the same schedule gets the same ids, which isn't true of `ManagedThreadId`.
 - **The turn.** At any moment exactly one of them runs: the controller or one managed thread. All the others are blocked inside the runtime.
 
@@ -173,7 +173,7 @@ The rules for when a thread is enabled, and what each operation does to the mode
 
 `RandomStrategy` holds one `new Random(runSeed)` and returns `list[random.Next(list.Count)]`. When the list has one entry it doesn't draw.
 
-Seeds: `Explore(program, seed, maxRuns)` creates `var master = new Random(seed)`, and run `k` uses `runSeed = master.Next()`. A failure reports the seed, `k` and `runSeed`.
+Seeds: `Finder.Explore(factory, options)` creates `var master = new Random(seed)`, and run `k` uses `runSeed = master.Next()`. A failure reports the seed, `k` and `runSeed`.
 
 Determinism rules for the scheduler code:
 
@@ -221,12 +221,14 @@ Non-decision events (`MEXIT`, `WAIT`, `PULSE`, `END`) are logged as well. Replay
 
 ## 6. Replay
 
-`RaceFinder.Replay(program, log)` runs the program once with a `ReplayStrategy`:
+`Finder.Replay(factory, log)` (or a log file path) runs the program once with a `ReplayStrategy`:
 
 - At each scheduling point it takes the next logged point event and picks that thread. If that thread isn't enabled, replay stops.
 - For a pulse with several waiters, it picks the logged waiter.
 - Each event the run produces, decision or not, is checked against the next logged line: same thread, event, target and site. The first mismatch stops the run with `TOOL_ERROR: replay diverged at event #n`, showing the expected and actual lines. This also catches a program that varies for reasons other than thread order, such as string hash codes (randomized per process in .NET), the clock or unseeded randomness. Without the check it would quietly replay something else.
 - When the run ends, its outcome must match the logged one: kind, thread, exception type, and the site where the exception was thrown (the top stack frame in rewritten code). The message is shown but not compared.
+
+The entry class is `Finder`, not `RaceFinder`: a class with the same name as its namespace makes every `RaceFinder.X` reference ambiguous. Replay also checks that the log is for the same program type. A run counts as reproduced only when every event matched and the outcome is the same; otherwise the result is `TOOL_ERROR` saying what differed.
 
 Replay needs only the file (`LogReader`), so a log written in CI or on another machine replays locally. A run can also be repeated from its `run-seed` with `RandomStrategy`, but the log is the main way.
 
@@ -300,7 +302,7 @@ Each step is one commit, and each leaves `dotnet test` passing.
 4. Runtime: `Hooks`, the thread wrapper, the controller loop, handoff, abort, watchdog.
 5. Rewriter: `Monitor` enter/exit/try-enter, synchronized methods, `Wait`/`Pulse`, sites from the PDB.
 6. Rewriter: thread creation, start and join; `volatile`, `Volatile.*`, `Interlocked`; static constructors.
-7. `RaceFinder.Explore` and `Replay`, and writing log files.
+7. `Finder.Explore` and `Finder.Replay`, and writing log files.
 8. The 10 programs, the tests that run them, the golden logs.
 9. CI workflow; tick the Milestone 1 boxes in the README.
 
