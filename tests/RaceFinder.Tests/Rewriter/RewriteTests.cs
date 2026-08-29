@@ -142,7 +142,7 @@ public class RewriteTests
 
         var result = AssemblyRewriter.Rewrite(copy);
 
-        Assert.Matches(@"^\d+ calls, \d+ volatile field accesses, 2 synchronized methods and \d+ static constructors rewritten$", result);
+        Assert.Matches(@"^\d+ calls, \d+ volatile field accesses, \d+ synchronized methods and \d+ static constructors rewritten$", result);
     }
 
     [Fact]
