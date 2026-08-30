@@ -40,16 +40,22 @@ internal static class Catalog
     private static string SourceDirectory([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 }
 
-/// <summary>Each test gets its own log folder, deleted afterwards.</summary>
+/// <summary>
+/// Each test gets its own log folder. It is deleted afterwards, unless <c>RACEFINDER_LOG_DIR</c> is
+/// set: then the folders are made under it and kept, so CI can upload the logs of a failed job.
+/// </summary>
 public abstract class ProgramTestBase : IDisposable
 {
-    protected string Logs { get; } = Path.Combine(Path.GetTempPath(), "race-finder-tests", Guid.NewGuid().ToString("N"));
+    private static readonly string? KeepUnder = Environment.GetEnvironmentVariable("RACEFINDER_LOG_DIR") is { Length: > 0 } dir ? dir : null;
+
+    protected string Logs { get; } = Path.Combine(
+        KeepUnder ?? Path.Combine(Path.GetTempPath(), "race-finder-tests"), Guid.NewGuid().ToString("N"));
 
     protected ExploreOptions Options => new() { Seed = Catalog.Seed, MaxRuns = Catalog.MaxRuns, LogDirectory = Logs };
 
     public void Dispose()
     {
-        if (Directory.Exists(Logs))
+        if (KeepUnder is null && Directory.Exists(Logs))
         {
             Directory.Delete(Logs, recursive: true);
         }
