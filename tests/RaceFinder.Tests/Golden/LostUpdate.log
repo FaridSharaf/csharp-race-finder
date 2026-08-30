@@ -1,0 +1,25 @@
+race-finder-log 1
+program	RaceFinder.Programs.Buggy.LostUpdate
+seed	42
+run	2
+run-seed	269548474
+outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.LostUpdate.Run:19
+message	count is 1, expected 2
+
+#	thread	event	target	site	choice
+1	T0	BEGIN			of 1
+2	T0	START	T1	RaceFinder.Programs.Buggy.LostUpdate.Run:15	of 1
+3	T1	BEGIN			of 2
+4	T0	START	T2	RaceFinder.Programs.Buggy.LostUpdate.Run:16	of 2
+5	T2	BEGIN			of 2
+6	T2	VREAD	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Increment:22	of 2
+7	T1	VREAD	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Increment:22	of 2
+8	T2	VWRITE	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Increment:22	of 2
+9	T2	END
+10	T1	VWRITE	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Increment:22	of 1
+11	T1	END
+12	T0	JOIN	T1	RaceFinder.Programs.Buggy.LostUpdate.Run:17	of 1
+13	T0	JOIN	T2	RaceFinder.Programs.Buggy.LostUpdate.Run:18	of 1
+14	T0	VREAD	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Run:19	of 1
+15	T0	VREAD	RaceFinder.Programs.Buggy.LostUpdate._count @0	RaceFinder.Programs.Buggy.LostUpdate.Run:19	of 1
+16	T0	END

@@ -1,0 +1,27 @@
+race-finder-log 1
+program	RaceFinder.Programs.Buggy.PublishBeforeInit
+seed	42
+run	4
+run-seed	361709742
+outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.PublishBeforeInit.Run:21
+message	the reader saw ready with value 0
+
+#	thread	event	target	site	choice
+1	T0	BEGIN			of 1
+2	T0	VWRITE	RaceFinder.Programs.Buggy.PublishBeforeInit._seen @0	RaceFinder.Programs.Buggy.PublishBeforeInit..ctor:11	of 1
+3	T0	START	T1	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:17	of 1
+4	T0	START	T2	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:18	of 2
+5	T1	BEGIN			of 2
+6	T1	VWRITE	RaceFinder.Programs.Buggy.PublishBeforeInit._ready @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Publish:26	of 2
+7	T2	BEGIN			of 2
+8	T2	VREAD	RaceFinder.Programs.Buggy.PublishBeforeInit._ready @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Read:32	of 2
+9	T2	VREAD	RaceFinder.Programs.Buggy.PublishBeforeInit._value @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Read:34	of 2
+10	T1	VWRITE	RaceFinder.Programs.Buggy.PublishBeforeInit._value @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Publish:27	of 2
+11	T1	END
+12	T0	JOIN	T1	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:19	of 2
+13	T2	VWRITE	RaceFinder.Programs.Buggy.PublishBeforeInit._seen @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Read:34	of 1
+14	T2	END
+15	T0	JOIN	T2	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:20	of 1
+16	T0	VREAD	RaceFinder.Programs.Buggy.PublishBeforeInit._seen @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:21	of 1
+17	T0	VREAD	RaceFinder.Programs.Buggy.PublishBeforeInit._seen @0	RaceFinder.Programs.Buggy.PublishBeforeInit.Run:21	of 1
+18	T0	END

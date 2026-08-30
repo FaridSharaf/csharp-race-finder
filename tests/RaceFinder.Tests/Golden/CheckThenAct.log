@@ -1,0 +1,27 @@
+race-finder-log 1
+program	RaceFinder.Programs.Buggy.CheckThenAct
+seed	42
+run	2
+run-seed	269548474
+outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.CheckThenAct.Run:20
+message	seats is -1, overbooked
+
+#	thread	event	target	site	choice
+1	T0	BEGIN			of 1
+2	T0	START	T1	RaceFinder.Programs.Buggy.CheckThenAct.Run:16	of 1
+3	T1	BEGIN			of 2
+4	T0	START	T2	RaceFinder.Programs.Buggy.CheckThenAct.Run:17	of 2
+5	T2	BEGIN			of 2
+6	T2	MENTER	@0	RaceFinder.Programs.Buggy.CheckThenAct.Available:33	of 2
+7	T2	MEXIT	@0	RaceFinder.Programs.Buggy.CheckThenAct.Available:35
+8	T1	MENTER	@0	RaceFinder.Programs.Buggy.CheckThenAct.Available:33	of 2
+9	T1	MEXIT	@0	RaceFinder.Programs.Buggy.CheckThenAct.Available:35
+10	T2	MENTER	@0	RaceFinder.Programs.Buggy.CheckThenAct.Book:41	of 2
+11	T2	MEXIT	@0	RaceFinder.Programs.Buggy.CheckThenAct.Book:44
+12	T2	END
+13	T1	MENTER	@0	RaceFinder.Programs.Buggy.CheckThenAct.Book:41	of 1
+14	T1	MEXIT	@0	RaceFinder.Programs.Buggy.CheckThenAct.Book:44
+15	T1	END
+16	T0	JOIN	T1	RaceFinder.Programs.Buggy.CheckThenAct.Run:18	of 1
+17	T0	JOIN	T2	RaceFinder.Programs.Buggy.CheckThenAct.Run:19	of 1
+18	T0	END
