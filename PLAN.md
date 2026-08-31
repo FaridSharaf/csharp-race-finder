@@ -279,7 +279,7 @@ Tests that run the programs (they use the rewritten `RaceFinder.Programs.dll`):
 - `DeterminismTests`: explores twice with seed 42 and gets the same run index and the same log text both times. It also compares each log with `Golden/<Program>.log`, ignoring line-ending differences. CI runs on Linux and Windows, so matching golden files there show that a seed gives the same result on different machines. Setting `RACEFINDER_UPDATE_GOLDEN=1` rewrites the golden files when a program is changed on purpose.
 - `RewriteTests`: the rewriting keeps behavior. A `lock` body that throws still releases the monitor, reentrancy works, `Wait`/`Pulse` without the lock throw `SynchronizationLockException`, a `[MethodImpl(Synchronized)]` method behaves the same, rewriting twice changes nothing, and an exception on a worker thread is reported as a failure instead of crashing the test process.
 
-CI (`.github/workflows/ci.yml`): runs on push and pull request, on `ubuntu-latest` and `windows-latest`, with `actions/setup-dotnet` reading `global.json`, using `dotnet test`. When a job fails, the `race-finder-logs` folder is uploaded as an artifact.
+CI (`.github/workflows/ci.yml`): runs on push and pull request, on `ubuntu-latest` and `windows-latest`, with `actions/setup-dotnet` reading `global.json`, using `dotnet test`. The tests normally delete their log folders; CI sets `RACEFINDER_LOG_DIR` so they are kept, and when a job fails the `race-finder-logs` folder is uploaded as an artifact.
 
 ## 8. Known limits in Milestone 1
 
