@@ -1,5 +1,7 @@
 # csharp-race-finder
 
+[![CI](https://github.com/FaridSharaf/csharp-race-finder/actions/workflows/ci.yml/badge.svg)](https://github.com/FaridSharaf/csharp-race-finder/actions/workflows/ci.yml)
+
 A tool that finds race conditions and deadlocks in C# code by taking control of when each thread runs, trying many different orders, and saving the exact order of any run that fails so it can be replayed step by step.
 
 ## Why I'm building this
@@ -33,16 +35,16 @@ A test suite of small C# programs, half with planted concurrency bugs and half c
 
 ## Status
 
-Early. Building the first milestone.
+Milestone 1 is done: the controlled scheduler finds all five planted bugs in the test programs, passes the five correct ones for 10,000 runs each, and replays every failure from its log. Next is Milestone 2, smarter search.
 
 ## Roadmap
 
 **Milestone 1: controlled scheduler**
-- [ ] rewriter that routes `lock`/`Monitor`, `Monitor.Wait`/`Pulse`, thread start/join, `volatile` access and `Interlocked` through the scheduler
-- [ ] one-thread-at-a-time scheduler with seeded random choice
-- [ ] run log of every scheduling decision, and replay from a log
-- [ ] first 10 test programs (5 buggy, 5 correct) with xUnit tests around them
-- [ ] CI on GitHub Actions
+- [x] rewriter that routes `lock`/`Monitor`, `Monitor.Wait`/`Pulse`, thread start/join, `volatile` access and `Interlocked` through the scheduler
+- [x] one-thread-at-a-time scheduler with seeded random choice
+- [x] run log of every scheduling decision, and replay from a log
+- [x] first 10 test programs (5 buggy, 5 correct) with xUnit tests around them
+- [x] CI on GitHub Actions
 
 **Milestone 2: smarter search**
 - [ ] PCT search with bug depth as a setting
@@ -74,6 +76,8 @@ Ideas here come from systematic concurrency testing research (PCT in particular)
 ```
 dotnet test
 ```
+
+`dotnet test` builds everything, rewrites the test programs and runs the tests. A failing run's log is written to `race-finder-logs/` next to the test output; set `RACEFINDER_LOG_DIR` to keep the logs of every test somewhere else. After changing a test program on purpose, run once with `RACEFINDER_UPDATE_GOLDEN=1` to update the golden logs.
 
 ## License
 
