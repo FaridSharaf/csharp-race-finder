@@ -1,5 +1,7 @@
 # Milestone 1 plan: controlled scheduler
 
+> Milestone 2 builds on this design; see [PLAN-M2.md](PLAN-M2.md).
+
 This is the design for Milestone 1 only. It covers a rewriter that routes thread interactions through a scheduler, a scheduler that runs one thread at a time and picks the next one with a seeded `System.Random`, a run log, replay from a log, 10 test programs, and CI. PCT, the other `System.Threading` primitives, virtual time, tasks and async, lock-cycle reports and the viewer come in later milestones and are not designed here.
 
 ## Stack and layout
