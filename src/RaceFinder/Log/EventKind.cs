@@ -2,7 +2,8 @@ namespace RaceFinder.Log;
 
 /// <summary>
 /// What happened at one step of a run. In the log each kind is written in upper case,
-/// for example <c>MENTER</c> or <c>PULSEALL</c>.
+/// for example <c>MENTER</c> or <c>PULSEALL</c>. Kinds after <see cref="Atomic"/> exist only
+/// in version 2 logs.
 /// </summary>
 public enum EventKind
 {
@@ -20,4 +21,23 @@ public enum EventKind
     VRead,
     VWrite,
     Atomic,
+
+    // Added in log format version 2.
+    LEnter,
+    LTry,
+    LExit,
+    SWait,
+    SRelease,
+    REnter,
+    UEnter,
+    WEnter,
+    RExit,
+    UExit,
+    WExit,
+    EWait,
+    ESet,
+    EReset,
+    Sleep,
+    TChange,
+    TStop,
 }
