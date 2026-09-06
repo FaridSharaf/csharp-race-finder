@@ -23,6 +23,8 @@ public static class LogReader
         // The line of the header value being parsed, so errors in it point at that line.
         private int _valueLine;
 
+        private int _version;
+
         public Parser(string text)
         {
             var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
@@ -44,6 +46,7 @@ public static class LogReader
             var seed = IntHeader("seed");
             var run = IntHeader("run");
             var runSeed = IntHeader("run-seed");
+            var search = _version >= 2 ? ParseSearch(Header("search")) : RunSearch.Random;
             var outcome = ParseOutcome(Header("outcome"));
             if (Peek()?.StartsWith("message\t", StringComparison.Ordinal) == true)
             {
@@ -66,6 +69,7 @@ public static class LogReader
                 Seed = seed,
                 Run = run,
                 RunSeed = runSeed,
+                Search = search,
                 Outcome = outcome,
                 Events = events,
             };
@@ -80,9 +84,9 @@ public static class LogReader
                 throw Error($"not a race finder log: expected '{LogText.Magic} {RunLog.FormatVersion}'");
             }
 
-            if (parts[1] != LogText.Int(RunLog.FormatVersion))
+            if (!LogText.TryParseInt(parts[1], out _version) || _version < RunLog.OldestVersion || _version > RunLog.FormatVersion)
             {
-                throw Error($"unsupported log version '{parts[1]}', this reader supports version {RunLog.FormatVersion}");
+                throw Error($"unsupported log version '{parts[1]}', this reader supports versions {RunLog.OldestVersion} to {RunLog.FormatVersion}");
             }
 
             _index++;
@@ -126,6 +130,24 @@ public static class LogReader
         private string? Peek() => _index < _lines.Length ? _lines[_index] : null;
 
         private string Next(string what) => Peek() ?? throw Error($"the log ends before {what}");
+
+        private RunSearch ParseSearch(string text)
+        {
+            if (text == "random")
+            {
+                return RunSearch.Random;
+            }
+
+            var words = text.Split(' ');
+            if (words is ["pct", "depth", var d, "k", var k]
+                && LogText.TryParseInt(d, out var depth) && depth > 0
+                && LogText.TryParseInt(k, out var steps) && steps > 0)
+            {
+                return RunSearch.Pct(depth, steps);
+            }
+
+            throw ValueError($"unknown search '{text}', expected 'random' or 'pct depth <d> k <k>'");
+        }
 
         private Outcome ParseOutcome(string text)
         {
@@ -187,9 +209,9 @@ public static class LogReader
                 throw Error($"'{columns[1]}' is not a thread id like T0");
             }
 
-            if (!LogText.TryParseEvent(columns[2], out var kind))
+            if (!LogText.TryParseEvent(columns[2], out var kind) || !LogText.InVersion(kind, _version))
             {
-                throw Error($"unknown event '{columns[2]}'");
+                throw Error($"unknown event '{columns[2]}' in a version {_version} log");
             }
 
             var target = columns.Length > 3 ? columns[3] : "";
@@ -205,7 +227,7 @@ public static class LogReader
                 return new Choice();
             }
 
-            // The parts must come in the order the writer uses: of N, busy, timeout, wakes Tn.
+            // The parts must come in the order the writer uses: of N, busy, timeout, clock T, wakes Tn.
             var words = text.Split(' ');
             var pos = 0;
             int? of = null;
@@ -232,6 +254,18 @@ public static class LogReader
                 pos++;
             }
 
+            long? clock = null;
+            if (_version >= 2 && pos < words.Length && words[pos] == "clock")
+            {
+                if (pos + 1 >= words.Length || !LogText.TryParseLong(words[pos + 1], out var t))
+                {
+                    throw Error($"'clock' must be followed by milliseconds in '{text}'");
+                }
+
+                clock = t;
+                pos += 2;
+            }
+
             int? wakes = null;
             if (pos < words.Length && words[pos] == "wakes")
             {
@@ -249,7 +283,7 @@ public static class LogReader
                 throw Error($"cannot read the choice '{text}'");
             }
 
-            return new Choice(of, busy, timeout, wakes);
+            return new Choice(of, busy, timeout, wakes, clock);
         }
 
         private string Unescape(string text)

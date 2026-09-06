@@ -8,11 +8,12 @@ public class RunLogTests
 
     // The example from PLAN.md, section 5, with full type names and real tabs.
     private const string LostUpdateText =
-        "race-finder-log 1\n" +
+        "race-finder-log 2\n" +
         "program\tRaceFinder.Programs.Buggy.LostUpdate\n" +
         "seed\t42\n" +
         "run\t3\n" +
         "run-seed\t1559595546\n" +
+        "search\trandom\n" +
         "outcome\tFAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.LostUpdate.Run:29\n" +
         "message\tcount is 1, expected 2\n" +
         "\n" +
@@ -75,6 +76,7 @@ public class RunLogTests
         Assert.Equal(expected.Seed, actual.Seed);
         Assert.Equal(expected.Run, actual.Run);
         Assert.Equal(expected.RunSeed, actual.RunSeed);
+        Assert.Equal(expected.Search, actual.Search);
         Assert.Equal(expected.Outcome, actual.Outcome);
         Assert.Equal(expected.Events, actual.Events);
     }
@@ -235,29 +237,106 @@ public class RunLogTests
     [Fact]
     public void Rejects_another_version()
     {
-        var e = Rejects(Replace(LostUpdateText, "race-finder-log 1", "race-finder-log 2"));
+        var e = Rejects(Replace(LostUpdateText, "race-finder-log 2", "race-finder-log 3"));
 
         Assert.Equal(1, e.Line);
-        Assert.Contains("unsupported log version '2'", e.Problem);
+        Assert.Contains("unsupported log version '3', this reader supports versions 1 to 2", e.Problem);
+    }
+
+    /// <summary>The same log as written by Milestone 1: version 1 has no search line.</summary>
+    private static string Version1(string text) =>
+        Replace(Replace(text, "race-finder-log 2\n", "race-finder-log 1\n"), "search\trandom\n", "");
+
+    [Fact]
+    public void Reads_version_1_logs_as_random_searches()
+    {
+        var read = LogReader.Parse(Version1(LostUpdateText));
+
+        AssertSame(LostUpdateLog(), read);
+        Assert.Equal(RunSearch.Random, read.Search);
+        Assert.Equal(LostUpdateText, LogWriter.ToText(read));
+    }
+
+    [Theory]
+    [InlineData("3\tT1\tBEGIN\t\t\tof 2", "3\tT1\tSLEEP\t0ms\t\tof 2", "unknown event 'SLEEP' in a version 1 log")]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 clock 5", "cannot read the choice 'of 1 clock 5'")]
+    public void Version_1_logs_cannot_use_version_2_parts(string from, string to, string problem)
+    {
+        var e = Rejects(Replace(Version1(LostUpdateText), from, to));
+
+        Assert.Contains(problem, e.Problem);
+    }
+
+    [Fact]
+    public void Version_1_logs_cannot_have_a_search_line()
+    {
+        var e = Rejects(Replace(LostUpdateText, "race-finder-log 2", "race-finder-log 1"));
+
+        Assert.Equal(6, e.Line);
+        Assert.Contains("expected the 'outcome' header", e.Problem);
+    }
+
+    [Fact]
+    public void Every_version_2_event_kind_and_the_clock_round_trip()
+    {
+        var events = Enum.GetValues<EventKind>()
+            .Select((kind, i) => new LogEvent(i % 3, kind, kind == EventKind.Sleep ? "150ms" : "@" + i, "A.B:" + i, new Choice(Of: 2, Timeout: i % 2 == 0, Clock: i * 50L)))
+            .Append(new LogEvent(1, EventKind.SRelease, "@2 +3", "A.B:9", new Choice()))
+            .ToArray();
+        var log = WithOutcome(Outcome.Pass, events);
+
+        var text = LogWriter.ToText(log);
+        var read = LogReader.Parse(text);
+
+        AssertSame(log, read);
+        Assert.Contains("\tSLEEP\t150ms\t", text);
+        Assert.Contains("\tof 2 timeout clock 100\n", text);
+        Assert.Contains("\tof 2 clock 0\n", LogWriter.ToText(WithOutcome(Outcome.Pass, new LogEvent(0, EventKind.Wake, "@0", "A.B:1", new Choice(Of: 2, Clock: 0)))));
+    }
+
+    [Fact]
+    public void A_pct_search_round_trips()
+    {
+        var log = new RunLog
+        {
+            Program = "P",
+            Seed = 1,
+            Run = 4,
+            RunSeed = 9,
+            Search = RunSearch.Pct(3, 57),
+            Outcome = Outcome.Pass,
+            Events = [],
+        };
+
+        var text = LogWriter.ToText(log);
+
+        Assert.Contains("\nsearch\tpct depth 3 k 57\n", text);
+        Assert.Equal(RunSearch.Pct(3, 57), LogReader.Parse(text).Search);
     }
 
     [Theory]
     [InlineData("program\t", "prog\t", 2)]
     [InlineData("seed\t42", "seed\tforty-two", 3)]
     [InlineData("run\t3\n", "", 4)]
-    [InlineData("FAIL_EXCEPTION T0", "FAILED T0", 6)]
-    [InlineData("LostUpdate.Run:29\n", "LostUpdate.Run:29 extra\n", 6)]
-    [InlineData("\\n", "\\q", 7)]
-    [InlineData("expected 2\n\n", "expected 2\n", 8)]
-    [InlineData("#\tthread", "#\tthreads", 9)]
-    [InlineData("3\tT1\tBEGIN", "4\tT1\tBEGIN", 12)]
-    [InlineData("3\tT1\tBEGIN", "3\tX1\tBEGIN", 12)]
-    [InlineData("3\tT1\tBEGIN", "3\tT1\tSTARTED", 12)]
-    [InlineData("8\tT2\tEND\n", "8\tT2\n", 17)]
-    [InlineData("10\tT1\tEND", "10\tT1\tEND\t\t\t\t", 19)]
-    [InlineData("Run:27\tof 1", "Run:27\tof 0", 21)]
-    [InlineData("Run:27\tof 1", "Run:27\tbusy of 1", 21)]
-    [InlineData("Run:27\tof 1", "Run:27\twakes 3", 21)]
+    [InlineData("search\trandom", "search\tbreadth-first", 6)]
+    [InlineData("search\trandom", "search\tpct depth 0 k 10", 6)]
+    [InlineData("search\trandom\n", "", 6)]
+    [InlineData("FAIL_EXCEPTION T0", "FAILED T0", 7)]
+    [InlineData("LostUpdate.Run:29\n", "LostUpdate.Run:29 extra\n", 7)]
+    [InlineData("\\n", "\\q", 8)]
+    [InlineData("expected 2\n\n", "expected 2\n", 9)]
+    [InlineData("#\tthread", "#\tthreads", 10)]
+    [InlineData("3\tT1\tBEGIN", "4\tT1\tBEGIN", 13)]
+    [InlineData("3\tT1\tBEGIN", "3\tX1\tBEGIN", 13)]
+    [InlineData("3\tT1\tBEGIN", "3\tT1\tSTARTED", 13)]
+    [InlineData("8\tT2\tEND\n", "8\tT2\n", 18)]
+    [InlineData("10\tT1\tEND", "10\tT1\tEND\t\t\t\t", 20)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 0", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tbusy of 1", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\twakes 3", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 clock", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 clock -5", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tclock 5 timeout", 22)]
     public void Rejects_a_broken_line_and_names_it(string from, string to, int line)
     {
         var text = from == "\\n" ? Replace(LostUpdateText, "expected 2", "expected\\n 2") : LostUpdateText;

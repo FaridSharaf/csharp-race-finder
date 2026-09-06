@@ -1,8 +1,9 @@
-race-finder-log 1
+race-finder-log 2
 program	RaceFinder.Programs.Buggy.PublishBeforeInit
 seed	42
 run	4
 run-seed	361709742
+search	random
 outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.PublishBeforeInit.Run:21
 message	the reader saw ready with value 0
 

@@ -5,7 +5,11 @@ namespace RaceFinder.Log;
 /// </summary>
 public sealed class RunLog
 {
-    public const int FormatVersion = 1;
+    /// <summary>The version <see cref="LogWriter"/> writes. <see cref="LogReader"/> also reads version 1.</summary>
+    public const int FormatVersion = 2;
+
+    /// <summary>The oldest version <see cref="LogReader"/> still reads.</summary>
+    public const int OldestVersion = 1;
 
     public required string Program { get; init; }
 

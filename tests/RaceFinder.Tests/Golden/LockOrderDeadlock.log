@@ -1,8 +1,9 @@
-race-finder-log 1
+race-finder-log 2
 program	RaceFinder.Programs.Buggy.LockOrderDeadlock
 seed	42
 run	2
 run-seed	269548474
+search	random
 outcome	FAIL_DEADLOCK
 message	T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.LockOrderDeadlock.Run:16\nT1 wants to enter @1, owned by T2 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25\nT2 wants to enter @0, owned by T1 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25
 

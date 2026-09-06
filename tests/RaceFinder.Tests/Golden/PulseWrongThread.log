@@ -1,8 +1,9 @@
-race-finder-log 1
+race-finder-log 2
 program	RaceFinder.Programs.Buggy.PulseWrongThread
 seed	42
 run	2
 run-seed	269548474
+search	random
 outcome	FAIL_DEADLOCK
 message	T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.PulseWrongThread.Run:25\nT1 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Produce:39\nT3 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Consume:56
 

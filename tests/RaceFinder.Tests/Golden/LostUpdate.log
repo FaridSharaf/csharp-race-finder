@@ -1,8 +1,9 @@
-race-finder-log 1
+race-finder-log 2
 program	RaceFinder.Programs.Buggy.LostUpdate
 seed	42
 run	2
 run-seed	269548474
+search	random
 outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.LostUpdate.Run:19
 message	count is 1, expected 2
 

@@ -36,6 +36,7 @@ public static class LogWriter
         Line(sb, "seed\t" + LogText.Int(log.Seed));
         Line(sb, "run\t" + LogText.Int(log.Run));
         Line(sb, "run-seed\t" + LogText.Int(log.RunSeed));
+        Line(sb, "search\t" + LogText.FormatSearch(log.Search));
         Line(sb, "outcome\t" + LogText.FormatOutcome(log.Outcome));
         if (log.Outcome.Message is { } message)
         {

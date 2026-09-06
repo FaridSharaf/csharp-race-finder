@@ -21,6 +21,21 @@ internal static class LogText
 
     public static bool TryParseEvent(string text, out EventKind kind) => EventsByName.TryGetValue(text, out kind);
 
+    /// <summary>The event kinds a log of the given version may contain.</summary>
+    public static bool InVersion(EventKind kind, int version) => version >= 2 || kind <= EventKind.Atomic;
+
+    public static string FormatSearch(RunSearch search) => search.Kind switch
+    {
+        SearchKind.Random => "random",
+        SearchKind.Pct => $"pct depth {Int(search.Depth)} k {Int(search.K)}",
+        _ => throw new ArgumentOutOfRangeException(nameof(search), search.Kind, null),
+    };
+
+    public static string Long(long value) => value.ToString(CultureInfo.InvariantCulture);
+
+    public static bool TryParseLong(string text, out long value) =>
+        long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+
     public static string OutcomeName(OutcomeKind kind) => kind switch
     {
         OutcomeKind.Pass => "PASS",
@@ -76,7 +91,7 @@ internal static class LogText
     }
 
     /// <summary>
-    /// <c>of 2</c>, <c>of 2 busy</c>, <c>of 1 timeout</c>, <c>wakes T3</c>, or empty.
+    /// <c>of 2</c>, <c>of 2 busy</c>, <c>of 1 timeout clock 150</c>, <c>wakes T3</c>, or empty.
     /// </summary>
     public static string FormatChoice(Choice choice)
     {
@@ -94,6 +109,11 @@ internal static class LogText
         if (choice.Timeout)
         {
             parts.Add("timeout");
+        }
+
+        if (choice.Clock is long clock)
+        {
+            parts.Add("clock " + Long(clock));
         }
 
         if (choice.Wakes is int wakes)
