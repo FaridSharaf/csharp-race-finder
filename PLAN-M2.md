@@ -14,7 +14,7 @@ Tasks, `async`/`await` and the thread pool stay in Milestone 3. The viewer and s
 
 The approach is the same as for monitors. The real primitive still runs, inside the hook. The scheduler keeps its own model of each object's state and grants an operation only when the model says it won't block, so the real call returns at once. The model is updated after the real call returns. If the real call throws (`LockRecursionException`, `SemaphoreFullException`, `ObjectDisposedException`), the model stays as it was and the exception reaches the program as usual.
 
-A model object is created on first use. It reads the real object's current state (`CurrentCount`, `IsSet`), so constructors need no hook: until its first hooked call, nothing has touched the object.
+A model object is created on first use. It reads the real object's current state (`CurrentCount` for a semaphore, `IsSet` for an event), so constructors need no hook: until its first hooked call, nothing has touched the object.
 
 | Type | Hooked members | Event kinds | Enabled when |
 |---|---|---|---|
@@ -24,7 +24,7 @@ A model object is created on first use. It reads the real object's current state
 | `ManualResetEventSlim` | `Wait()`, `Wait(int)`, `Wait(TimeSpan)`, `Set`, `Reset` | `EWAIT`, `ESET`, `ERESET` | the event is set |
 
 - **`Lock`.** `lock (x)` on a `Lock` compiles to `var s = x.EnterScope(); try { ... } finally { s.Dispose(); }`. The `Dispose` hook takes `ref Lock.Scope`. It finds the lock through the scope's private `_lockObj` field, read with `[UnsafeAccessor]`, which is fast and needs no reflection at run time. If a future .NET renames the field, the accessor throws `MissingFieldException` on first use, and the runtime turns that into a tool error naming the field.
-- **`ReaderWriterLockSlim`.** The model follows the lock's recursion policy, which it reads from `RecursionPolicy` on first use. Under `NoRecursion`, which is the default, entering again is still a scheduling point. The real call then throws `LockRecursionException`, the same as without the tool.
+- **`ReaderWriterLockSlim`.** The model doesn't need to know the lock's recursion policy. A thread that already holds a mode may always try to enter again, and so may a thread that reads and asks to write. Under `NoRecursion`, which is the default, the real call then throws `LockRecursionException`, the same as without the tool, and the model stays as it was. Like the real lock, a writer that is blocked holds back new readers and upgradeable readers; a writer that could go in right away holds back nobody, since it hasn't reached the real lock yet.
 - **`SemaphoreSlim` and the deadlock report.** A semaphore has no owner. For the report, the model counts the permits each thread has taken and not given back, and treats those threads as holders. That's exact when the semaphore is used as a mutex, which is the case that deadlocks, and only a hint otherwise.
 - **Non-decision events.** `LEXIT`, `SRELEASE`, the `*EXIT` events, `ESET` and `ERESET` aren't scheduling points, like `MEXIT`. A release of more than one permit is logged with its count in the target, as in `@2 +3`.
 
