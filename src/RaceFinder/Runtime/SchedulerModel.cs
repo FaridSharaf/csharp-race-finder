@@ -11,7 +11,12 @@ namespace RaceFinder.Runtime;
 /// that timed out, or a timed <c>Join</c> on a thread that has not ended. True otherwise.
 /// </param>
 /// <param name="Started">For START, the new thread's state.</param>
-public sealed record Step(LogEvent Event, bool Result, ManagedThread? Started = null);
+/// <param name="Completes">
+/// For a <c>Lock</c>, semaphore, reader/writer lock or event operation that went ahead: the operation
+/// to pass to <see cref="SchedulerModel.Complete"/> once the real call has returned. The model changes
+/// only then, so a real call that throws leaves it as it was.
+/// </param>
+public sealed record Step(LogEvent Event, bool Result, ManagedThread? Started = null, Operation? Completes = null);
 
 /// <summary>
 /// Everything the scheduler knows about a run: the threads, the objects they touched, and the
@@ -23,6 +28,10 @@ public sealed class SchedulerModel
     private readonly List<ManagedThread> _threads = [];
     private readonly Dictionary<object, int> _objectIds = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<int, MonitorState> _monitors = [];
+    private readonly Dictionary<int, MonitorState> _locks = [];
+    private readonly Dictionary<int, SemaphoreState> _semaphores = [];
+    private readonly Dictionary<int, RwLockState> _rwLocks = [];
+    private readonly Dictionary<int, EventState> _events = [];
 
     /// <summary>All threads in id order, ended ones included.</summary>
     public IReadOnlyList<ManagedThread> Threads => _threads;
@@ -49,16 +58,34 @@ public sealed class SchedulerModel
         return id;
     }
 
-    public MonitorState MonitorOf(object obj)
+    public MonitorState MonitorOf(object obj) => StateOf(_monitors, obj, id => new MonitorState(id));
+
+    /// <summary>The model of a <c>System.Threading.Lock</c>. It is kept apart from the object's monitor.</summary>
+    public MonitorState LockOf(object lockObject) => StateOf(_locks, lockObject, id => new MonitorState(id));
+
+    /// <summary>
+    /// The model of a <c>SemaphoreSlim</c>. <paramref name="currentCount"/> is read from the real
+    /// semaphore and used only the first time: nothing has touched it through a hook before then.
+    /// </summary>
+    public SemaphoreState SemaphoreOf(object semaphore, int currentCount) =>
+        StateOf(_semaphores, semaphore, id => new SemaphoreState(id, currentCount));
+
+    public RwLockState RwLockOf(object rwLock) => StateOf(_rwLocks, rwLock, id => new RwLockState(id));
+
+    /// <summary>The model of a <c>ManualResetEventSlim</c>; <paramref name="isSet"/> is used the first time only.</summary>
+    public EventState EventOf(object manualResetEvent, bool isSet) =>
+        StateOf(_events, manualResetEvent, id => new EventState(id, isSet));
+
+    private TState StateOf<TState>(Dictionary<int, TState> states, object obj, Func<int, TState> create)
     {
         var id = ObjectId(obj);
-        if (!_monitors.TryGetValue(id, out var monitor))
+        if (!states.TryGetValue(id, out var state))
         {
-            monitor = new MonitorState(id);
-            _monitors.Add(id, monitor);
+            state = create(id);
+            states.Add(id, state);
         }
 
-        return monitor;
+        return state;
     }
 
     /// <summary>Marks the thread as paused at <paramref name="operation"/>.</summary>
@@ -80,9 +107,33 @@ public sealed class SchedulerModel
         EventKind.MEnter => op.Monitor!.IsFreeFor(thread),
         EventKind.Wake => op.Monitor!.IsFree && (op.Timed || op.Monitor.IsPulsed(thread)),
         EventKind.Join => op.Timed || op.Thread!.Ended,
+        EventKind.LEnter => op.Monitor!.IsFreeFor(thread),
+        EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait => op.Timed || IsAvailable(thread, op),
+        EventKind.LTry => true,
         EventKind.Begin or EventKind.Start or EventKind.MTry or EventKind.VRead or EventKind.VWrite or EventKind.Atomic => true,
         _ => throw new InvalidOperationException($"{thread} is paused at {op.Kind}, which is not a scheduling point"),
     };
+
+    /// <summary>Whether a semaphore, reader/writer lock or event lets the thread through right now.</summary>
+    private bool IsAvailable(ManagedThread thread, Operation op) => op.Resource switch
+    {
+        SemaphoreState s => s.Count > 0,
+        RwLockState rw => rw.Allows(thread, op.Mode!.Value, WriterWaiting(rw, thread)),
+        EventState e => e.IsSet,
+        _ => throw new InvalidOperationException($"{LogText.EventName(op.Kind)} has no semaphore, reader/writer lock or event"),
+    };
+
+    /// <summary>
+    /// Whether a thread other than <paramref name="except"/> is blocked entering write mode. The real lock
+    /// makes new readers wait behind such a writer. A writer that could go ahead now isn't blocked yet:
+    /// it hasn't reached the real lock, so either order can happen.
+    /// </summary>
+    private bool WriterWaiting(RwLockState rwLock, ManagedThread except) => _threads.Any(t =>
+        t != except
+        && !t.Ended
+        && t.Pending is { Kind: EventKind.WEnter } op
+        && op.Resource == rwLock
+        && !rwLock.Allows(t, RwMode.Write, writerWaiting: false));
 
     /// <summary>
     /// Lets the picked thread do its pending operation in the model, and returns the event to log.
@@ -101,6 +152,7 @@ public sealed class SchedulerModel
         var result = true;
         var target = op.Target;
         ManagedThread? started = null;
+        Operation? completes = null;
         bool busy = false, timeout = false;
 
         switch (op.Kind)
@@ -129,10 +181,47 @@ public sealed class SchedulerModel
                 result = op.Thread!.Ended;
                 timeout = !result;
                 break;
+            case EventKind.LEnter:
+                completes = op;
+                break;
+            case EventKind.LTry:
+                busy = !op.Monitor!.IsFreeFor(thread);
+                result = !busy;
+                completes = busy ? null : op;
+                break;
+            case EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait:
+                result = IsAvailable(thread, op);
+                timeout = !result;
+                completes = result ? op : null;
+                break;
         }
 
         var choice = new Choice(Of: enabledCount, Busy: busy, Timeout: timeout);
-        return new Step(new LogEvent(thread.Id, op.Kind, target, op.Site, choice), result, started);
+        return new Step(new LogEvent(thread.Id, op.Kind, target, op.Site, choice), result, started, completes);
+    }
+
+    /// <summary>
+    /// Records that the real call of a step's <see cref="Step.Completes"/> operation returned: the thread
+    /// now holds the lock, the permit or the read/write mode. Waiting on an event changes nothing.
+    /// </summary>
+    public void Complete(ManagedThread thread, Operation op)
+    {
+        switch (op.Resource)
+        {
+            case MonitorState lockState when op.Kind is EventKind.LEnter or EventKind.LTry:
+                lockState.Enter(thread);
+                break;
+            case SemaphoreState semaphore when op.Kind == EventKind.SWait:
+                semaphore.Take(thread);
+                break;
+            case RwLockState rwLock when op.Mode is { } mode:
+                rwLock.Enter(thread, mode);
+                break;
+            case EventState when op.Kind == EventKind.EWait:
+                break;
+            default:
+                throw new InvalidOperationException($"{LogText.EventName(op.Kind)} has nothing to complete");
+        }
     }
 
     // The operations below are not scheduling points: the thread does them while it has the turn.
@@ -197,6 +286,46 @@ public sealed class SchedulerModel
         return Event(thread, EventKind.PulseAll, monitor.Name, site);
     }
 
+    // Each of these runs after the real call returned, so a call that throws (exiting a lock that
+    // isn't held, releasing a full semaphore) never reaches the model.
+
+    public LogEvent LockExit(ManagedThread thread, object lockObject, string site)
+    {
+        var lockState = LockOf(lockObject);
+        lockState.Exit(thread);
+        return Event(thread, EventKind.LExit, lockState.Name, site);
+    }
+
+    /// <summary>Gives permits back. The target is <c>@n</c>, or <c>@n +k</c> for more than one permit.</summary>
+    public LogEvent SemaphoreRelease(ManagedThread thread, object semaphore, int currentCount, int permits, string site)
+    {
+        var state = SemaphoreOf(semaphore, currentCount);
+        state.Release(thread, permits);
+        var target = permits == 1 ? state.Name : $"{state.Name} +{LogText.Int(permits)}";
+        return Event(thread, EventKind.SRelease, target, site);
+    }
+
+    public LogEvent RwExit(ManagedThread thread, object rwLock, RwMode mode, string site)
+    {
+        var state = RwLockOf(rwLock);
+        state.Exit(thread, mode);
+        return Event(thread, Operation.RwExitKind(mode), state.Name, site);
+    }
+
+    public LogEvent EventSet(ManagedThread thread, object manualResetEvent, bool isSet, string site)
+    {
+        var state = EventOf(manualResetEvent, isSet);
+        state.Set();
+        return Event(thread, EventKind.ESet, state.Name, site);
+    }
+
+    public LogEvent EventReset(ManagedThread thread, object manualResetEvent, bool isSet, string site)
+    {
+        var state = EventOf(manualResetEvent, isSet);
+        state.Reset();
+        return Event(thread, EventKind.EReset, state.Name, site);
+    }
+
     public LogEvent End(ManagedThread thread)
     {
         thread.Pending = null;
@@ -224,10 +353,37 @@ public sealed class SchedulerModel
             EventKind.Wake when !op.Timed && !op.Monitor!.IsPulsed(thread) => $"waits on {op.Monitor.Name} and was never pulsed",
             EventKind.Wake => $"wants {op.Monitor!.Name} back after waiting, but it is owned by {op.Monitor.Owner}",
             EventKind.Join => $"joins {op.Thread}, which has not ended",
+            EventKind.LEnter => $"wants to enter {op.Monitor!.Name}, owned by {op.Monitor.Owner}",
+            EventKind.SWait => $"waits on {op.Resource!.Name}, which has no permits left",
+            EventKind.REnter or EventKind.UEnter or EventKind.WEnter => $"wants {op.Mode!.Value.ToString().ToLowerInvariant()} mode of {op.Resource!.Name}, {DescribeBlocker(thread, (RwLockState)op.Resource, op.Mode.Value)}",
+            EventKind.EWait => $"waits on {op.Resource!.Name}, which is not set",
             _ => $"is paused at {LogText.EventName(op.Kind)}",
         };
 
         return $"{thread} {why}{at}";
+    }
+
+    /// <summary>What keeps a thread out of a reader/writer lock: the holders in its way, or a waiting writer.</summary>
+    private static string DescribeBlocker(ManagedThread thread, RwLockState rwLock, RwMode mode)
+    {
+        var parts = new List<string>();
+        if (rwLock.Writer is { } writer && writer != thread)
+        {
+            parts.Add($"written by {writer}");
+        }
+
+        if (mode != RwMode.Read && rwLock.Upgradeable is { } upgradeable && upgradeable != thread)
+        {
+            parts.Add($"upgradeable by {upgradeable}");
+        }
+
+        var readers = rwLock.Readers.Where(r => r != thread).ToList();
+        if (mode == RwMode.Write && readers.Count > 0)
+        {
+            parts.Add($"read by {string.Join(", ", readers)}");
+        }
+
+        return parts.Count > 0 ? string.Join(", ", parts) : "behind a writer that is waiting for it";
     }
 
     private static void RequireOwner(ManagedThread thread, MonitorState monitor, string what)
