@@ -4,17 +4,16 @@ namespace RaceFinder.Runtime;
 /// The scheduler's model of one object's monitor: who owns it, how many times they entered it,
 /// and which threads are waiting on it. The real monitor is still used; this model is what
 /// decides when a thread may go ahead, so the real <c>Monitor.Enter</c> never blocks.
+/// A <c>System.Threading.Lock</c> is modeled the same way, without the wait queue.
 /// </summary>
-public sealed class MonitorState
+public sealed class MonitorState : ResourceState
 {
     private readonly List<Waiter> _waiters = [];
 
-    internal MonitorState(int id) => Id = id;
-
-    /// <summary>The object id, numbered by first use in the run.</summary>
-    public int Id { get; }
-
-    public string Name => Operation.ObjectName(Id);
+    internal MonitorState(int id)
+        : base(id)
+    {
+    }
 
     public ManagedThread? Owner { get; private set; }
 
