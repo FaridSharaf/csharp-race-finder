@@ -22,6 +22,12 @@ public sealed class ManagedThread
 
     public bool Ended { get; internal set; }
 
+    /// <summary>
+    /// When the pending operation times out, in virtual milliseconds since the run began. Null when it
+    /// has no timeout.
+    /// </summary>
+    public long? Deadline { get; internal set; }
+
     public bool IsPaused => Pending is not null;
 
     // Set and read only by the runtime, under the scheduler's lock.
