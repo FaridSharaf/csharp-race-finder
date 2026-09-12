@@ -68,7 +68,10 @@ public static partial class Hooks
     /// <summary>Replaces <c>thread.Join()</c>. A scheduling point, enabled once the thread has ended.</summary>
     public static void ThreadJoin(Thread thread, string site) => Join(thread, Timeout.Infinite, site);
 
-    /// <summary>A timed join is always enabled, and returns false if the thread has not ended yet.</summary>
+    /// <summary>
+    /// A timed join goes ahead when the thread has ended, or when its deadline on the virtual clock is the
+    /// earliest; then it returns false.
+    /// </summary>
     public static bool ThreadJoin(Thread thread, int millisecondsTimeout, string site)
     {
         CheckTimeout(millisecondsTimeout, nameof(millisecondsTimeout));
@@ -124,7 +127,7 @@ public static partial class Hooks
             return thread.Join(millisecondsTimeout);
         }
 
-        var step = run.Schedule(me, _ => Operation.Join(target, millisecondsTimeout != Timeout.Infinite, site));
+        var step = run.Schedule(me, _ => Operation.Join(target, millisecondsTimeout, site));
         if (step.Result)
         {
             // The thread has ended in the model; only the end of its wrapper is left to run.

@@ -38,6 +38,25 @@ public sealed class SchedulerModel
 
     public bool AllEnded => _threads.All(t => t.Ended);
 
+    /// <summary>
+    /// The virtual clock, in milliseconds since the run began. It moves only when a thread is picked to
+    /// time out, and then to that thread's deadline.
+    /// </summary>
+    public long Now { get; private set; }
+
+    /// <summary>
+    /// The earliest deadline of any paused thread that could time out now, or null if there is none. A
+    /// wait whose monitor another thread holds can't finish timing out, because it has to take the
+    /// monitor back first; it doesn't hold back later deadlines, such as the holder's own sleep.
+    /// </summary>
+    public long? EarliestDeadline => _threads.Where(CanTimeOut).Min(t => t.Deadline);
+
+    private static bool CanTimeOut(ManagedThread thread) =>
+        !thread.Ended
+        && thread.Deadline is not null
+        && thread.Pending is { } op
+        && (op.Kind != EventKind.Wake || op.Monitor!.IsFree);
+
     /// <summary>Registers a new managed thread. The first one is T0.</summary>
     public ManagedThread AddThread()
     {
@@ -96,21 +115,42 @@ public sealed class SchedulerModel
             throw new InvalidOperationException($"{thread} cannot pause: it is {(thread.Ended ? "ended" : "already paused")}");
         }
 
+        SetPending(thread, operation);
+    }
+
+    /// <summary>Makes the operation pending, turning its timeout into a deadline on the virtual clock.</summary>
+    private void SetPending(ManagedThread thread, Operation operation)
+    {
         thread.Pending = operation;
+        thread.Deadline = operation.Timed ? Now + operation.Timeout : null;
     }
 
     /// <summary>Paused threads whose operation can go ahead now, sorted by id.</summary>
-    public IReadOnlyList<ManagedThread> Enabled() => _threads.Where(IsEnabled).ToList();
-
-    public bool IsEnabled(ManagedThread thread) => !thread.Ended && thread.Pending is { } op && op.Kind switch
+    public IReadOnlyList<ManagedThread> Enabled()
     {
-        EventKind.MEnter => op.Monitor!.IsFreeFor(thread),
-        EventKind.Wake => op.Monitor!.IsFree && (op.Timed || op.Monitor.IsPulsed(thread)),
-        EventKind.Join => op.Timed || op.Thread!.Ended,
-        EventKind.LEnter => op.Monitor!.IsFreeFor(thread),
-        EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait => op.Timed || IsAvailable(thread, op),
-        EventKind.LTry => true,
-        EventKind.Begin or EventKind.Start or EventKind.MTry or EventKind.VRead or EventKind.VWrite or EventKind.Atomic => true,
+        var earliest = EarliestDeadline;
+        return _threads.Where(t => IsEnabled(t, earliest)).ToList();
+    }
+
+    /// <summary>
+    /// Whether the thread may go ahead: either what it waits for is there, or its deadline is the
+    /// earliest of all, so it may time out. Deadlines fire in order, but a timeout can still win over
+    /// work that is ready, as on a busy machine.
+    /// </summary>
+    public bool IsEnabled(ManagedThread thread) => IsEnabled(thread, EarliestDeadline);
+
+    private bool IsEnabled(ManagedThread thread, long? earliest) =>
+        !thread.Ended && thread.Pending is { } op && (IsReady(thread, op) || (CanTimeOut(thread) && thread.Deadline == earliest));
+
+    /// <summary>Whether the operation can go ahead without timing out.</summary>
+    private bool IsReady(ManagedThread thread, Operation op) => op.Kind switch
+    {
+        EventKind.MEnter or EventKind.MTry or EventKind.LEnter or EventKind.LTry => op.Monitor!.IsFreeFor(thread),
+        EventKind.Wake => op.Monitor!.IsFree && op.Monitor.IsPulsed(thread),
+        EventKind.Join => op.Thread!.Ended,
+        EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait => IsAvailable(thread, op),
+        EventKind.Sleep => false,
+        EventKind.Begin or EventKind.Start or EventKind.VRead or EventKind.VWrite or EventKind.Atomic => true,
         _ => throw new InvalidOperationException($"{thread} is paused at {op.Kind}, which is not a scheduling point"),
     };
 
@@ -148,7 +188,16 @@ public sealed class SchedulerModel
         }
 
         var op = thread.Pending!;
+        var ready = IsReady(thread, op);
+        long? clock = null;
+        if (!ready && thread.Deadline is { } deadline && deadline > Now)
+        {
+            Now = deadline;
+            clock = Now;
+        }
+
         thread.Pending = null;
+        thread.Deadline = null;
         var result = true;
         var target = op.Target;
         ManagedThread? started = null;
@@ -165,38 +214,39 @@ public sealed class SchedulerModel
                 op.Monitor!.Enter(thread);
                 break;
             case EventKind.MTry:
-                busy = !op.Monitor!.IsFreeFor(thread);
-                if (!busy)
+                busy = !ready;
+                if (ready)
                 {
-                    op.Monitor.Enter(thread);
+                    op.Monitor!.Enter(thread);
                 }
 
-                result = !busy;
+                result = ready;
                 break;
             case EventKind.Wake:
+                // A wait that times out still takes the monitor back first; it is free, or it couldn't be picked.
                 result = op.Monitor!.Wake(thread);
                 timeout = !result;
                 break;
             case EventKind.Join:
-                result = op.Thread!.Ended;
-                timeout = !result;
+                result = ready;
+                timeout = !ready;
                 break;
             case EventKind.LEnter:
                 completes = op;
                 break;
             case EventKind.LTry:
-                busy = !op.Monitor!.IsFreeFor(thread);
-                result = !busy;
-                completes = busy ? null : op;
+                busy = !ready;
+                result = ready;
+                completes = ready ? op : null;
                 break;
             case EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait:
-                result = IsAvailable(thread, op);
-                timeout = !result;
-                completes = result ? op : null;
+                result = ready;
+                timeout = !ready;
+                completes = ready ? op : null;
                 break;
         }
 
-        var choice = new Choice(Of: enabledCount, Busy: busy, Timeout: timeout);
+        var choice = new Choice(Of: enabledCount, Busy: busy, Timeout: timeout, Clock: clock);
         return new Step(new LogEvent(thread.Id, op.Kind, target, op.Site, choice), result, started, completes);
     }
 
@@ -235,13 +285,14 @@ public sealed class SchedulerModel
 
     /// <summary>
     /// Releases the monitor and makes the thread wait on it. Its pending operation becomes WAKE,
-    /// which is enabled once it is pulsed (or at any time, for a timed wait) and the monitor is free.
+    /// which is enabled once it is pulsed and the monitor is free. A timed wait may also wake when its
+    /// deadline is the earliest, as long as the monitor is free.
     /// </summary>
-    public LogEvent Wait(ManagedThread thread, object obj, bool timed, string site)
+    public LogEvent Wait(ManagedThread thread, object obj, int timeout, string site)
     {
         var monitor = MonitorOf(obj);
         monitor.Wait(thread);
-        thread.Pending = Operation.Wake(monitor, timed, site);
+        SetPending(thread, Operation.Wake(monitor, timeout, site));
         return Event(thread, EventKind.Wait, monitor.Name, site);
     }
 
@@ -329,6 +380,7 @@ public sealed class SchedulerModel
     public LogEvent End(ManagedThread thread)
     {
         thread.Pending = null;
+        thread.Deadline = null;
         thread.Ended = true;
         return Event(thread, EventKind.End, "", "");
     }
@@ -357,6 +409,7 @@ public sealed class SchedulerModel
             EventKind.SWait => $"waits on {op.Resource!.Name}, which has no permits left",
             EventKind.REnter or EventKind.UEnter or EventKind.WEnter => $"wants {op.Mode!.Value.ToString().ToLowerInvariant()} mode of {op.Resource!.Name}, {DescribeBlocker(thread, (RwLockState)op.Resource, op.Mode.Value)}",
             EventKind.EWait => $"waits on {op.Resource!.Name}, which is not set",
+            EventKind.Sleep => "sleeps forever",
             _ => $"is paused at {LogText.EventName(op.Kind)}",
         };
 

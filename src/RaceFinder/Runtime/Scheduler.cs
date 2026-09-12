@@ -351,7 +351,7 @@ public sealed class Scheduler
     /// entered, wait for the turn like at any scheduling point, then enter it again as many times.
     /// To the program this looks the same, and the controller never has to take a program's lock.
     /// </summary>
-    internal bool Wait(ManagedThread me, object obj, bool timed, string site)
+    internal bool Wait(ManagedThread me, object obj, int timeout, string site)
     {
         int count;
         lock (_sync)
@@ -375,7 +375,7 @@ public sealed class Scheduler
         lock (_sync)
         {
             ThrowIfAborting();
-            Guard(() => Record(_model.Wait(me, obj, timed, site)));
+            Guard(() => Record(_model.Wait(me, obj, timeout, site)));
             step = HandOff(me);
         }
 

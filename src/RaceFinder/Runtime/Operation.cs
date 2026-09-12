@@ -40,40 +40,55 @@ public sealed record Operation
     public int? ObjectId { get; private init; }
 
     /// <summary>
-    /// An operation with a timeout (WAKE, JOIN, SWAIT, RENTER/UENTER/WENTER, EWAIT): it may go ahead
-    /// before the thing it waits for, and then returns false.
+    /// The timeout in milliseconds, or <see cref="System.Threading.Timeout.Infinite"/> (-1). When the
+    /// thread pauses, a finite timeout becomes a deadline on the virtual clock; once that is the earliest
+    /// deadline, the operation may go ahead without the thing it waits for and then returns false.
+    /// A SLEEP only ever goes ahead that way.
     /// </summary>
-    public bool Timed { get; private init; }
+    public int Timeout { get; private init; } = System.Threading.Timeout.Infinite;
+
+    public bool Timed => Timeout >= 0;
 
     public static Operation Begin() => new(EventKind.Begin, "");
 
     public static Operation Start(string site) => new(EventKind.Start, site);
 
-    public static Operation Join(ManagedThread thread, bool timed, string site) =>
-        new(EventKind.Join, site) { Thread = thread, Timed = timed };
+    public static Operation Join(ManagedThread thread, int timeout, string site) =>
+        new(EventKind.Join, site) { Thread = thread, Timeout = Check(timeout) };
 
     public static Operation Enter(MonitorState monitor, string site) =>
         new(EventKind.MEnter, site) { Resource = monitor };
 
-    public static Operation TryEnter(MonitorState monitor, string site) =>
-        new(EventKind.MTry, site) { Resource = monitor };
+    /// <summary>
+    /// <c>Monitor.TryEnter</c>. With no timeout (0) it is always enabled, and busy if another thread owns
+    /// the monitor; with a timeout it waits for the monitor until its deadline is the earliest.
+    /// </summary>
+    public static Operation TryEnter(MonitorState monitor, string site, int timeout = 0) =>
+        new(EventKind.MTry, site) { Resource = monitor, Timeout = Check(timeout) };
 
     /// <summary><c>Lock.Enter</c> or <c>Lock.EnterScope</c>.</summary>
     public static Operation LockEnter(MonitorState lockState, string site) =>
         new(EventKind.LEnter, site) { Resource = lockState };
 
-    /// <summary>Any <c>Lock.TryEnter</c>: always enabled, and busy if another thread owns the lock.</summary>
-    public static Operation LockTry(MonitorState lockState, string site) =>
-        new(EventKind.LTry, site) { Resource = lockState };
+    /// <summary><c>Lock.TryEnter</c>, with the same timeout rules as <see cref="TryEnter"/>.</summary>
+    public static Operation LockTry(MonitorState lockState, string site, int timeout = 0) =>
+        new(EventKind.LTry, site) { Resource = lockState, Timeout = Check(timeout) };
 
-    public static Operation SemaphoreWait(SemaphoreState semaphore, bool timed, string site) =>
-        new(EventKind.SWait, site) { Resource = semaphore, Timed = timed };
+    public static Operation SemaphoreWait(SemaphoreState semaphore, int timeout, string site) =>
+        new(EventKind.SWait, site) { Resource = semaphore, Timeout = Check(timeout) };
 
-    public static Operation RwEnter(RwLockState rwLock, RwMode mode, bool timed, string site) =>
-        new(RwEnterKind(mode), site) { Resource = rwLock, Mode = mode, Timed = timed };
+    public static Operation RwEnter(RwLockState rwLock, RwMode mode, int timeout, string site) =>
+        new(RwEnterKind(mode), site) { Resource = rwLock, Mode = mode, Timeout = Check(timeout) };
 
-    public static Operation EventWait(EventState manualResetEvent, bool timed, string site) =>
-        new(EventKind.EWait, site) { Resource = manualResetEvent, Timed = timed };
+    public static Operation EventWait(EventState manualResetEvent, int timeout, string site) =>
+        new(EventKind.EWait, site) { Resource = manualResetEvent, Timeout = Check(timeout) };
+
+    /// <summary>
+    /// <c>Thread.Sleep</c>. It goes ahead only when its deadline is the earliest; <c>Sleep(0)</c> and
+    /// <c>Thread.Yield</c> are a sleep of 0 ms, a plain scheduling point. An infinite sleep never ends.
+    /// </summary>
+    public static Operation Sleep(int milliseconds, string site) =>
+        new(EventKind.Sleep, site) { Timeout = Check(milliseconds) };
 
     public static Operation VolatileRead(string field, int? objectId, string site) =>
         new(EventKind.VRead, site) { Field = field, ObjectId = objectId };
@@ -84,8 +99,13 @@ public sealed record Operation
     public static Operation Atomic(string field, string site) =>
         new(EventKind.Atomic, site) { Field = field };
 
-    internal static Operation Wake(MonitorState monitor, bool timed, string site) =>
-        new(EventKind.Wake, site) { Resource = monitor, Timed = timed };
+    internal static Operation Wake(MonitorState monitor, int timeout, string site) =>
+        new(EventKind.Wake, site) { Resource = monitor, Timeout = Check(timeout) };
+
+    private static int Check(int timeout) =>
+        timeout >= System.Threading.Timeout.Infinite
+            ? timeout
+            : throw new ArgumentOutOfRangeException(nameof(timeout), timeout, "a timeout is -1 (infinite) or at least 0 ms");
 
     internal static EventKind RwEnterKind(RwMode mode) => mode switch
     {
@@ -107,6 +127,8 @@ public sealed record Operation
     internal string Target => this switch
     {
         { Resource: { } r } => r.Name,
+        { Kind: EventKind.Sleep, Timed: false } => "infinite",
+        { Kind: EventKind.Sleep } => LogText.Int(Timeout) + "ms",
         { Thread: { } t } => t.Name,
         { Field: { } f, ObjectId: int id } => $"{f} {ObjectName(id)}",
         { Field: { } f } => f,

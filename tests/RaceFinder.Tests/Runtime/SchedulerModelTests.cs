@@ -178,7 +178,7 @@ public class SchedulerModelTests
         Enter(t0, _a);
         Enter(t0, _a);
 
-        var wait = _model.Wait(t0, _a, timed: false, "S:6");
+        var wait = _model.Wait(t0, _a, Timeout.Infinite, "S:6");
 
         Assert.Equal(new LogEvent(0, EventKind.Wait, "@0", "S:6", new Choice()), wait);
         Assert.True(m.IsFree);
@@ -205,7 +205,7 @@ public class SchedulerModelTests
         var t0 = _model.AddThread();
         Enter(t0, _a);
 
-        _model.Wait(t0, _a, timed: false, "S:6");
+        _model.Wait(t0, _a, Timeout.Infinite, "S:6");
 
         Assert.Empty(_model.Enabled());
         Assert.Contains("was never pulsed", Assert.Single(_model.DescribeBlocked()));
@@ -217,7 +217,7 @@ public class SchedulerModelTests
         var t0 = _model.AddThread();
         var t1 = _model.AddThread();
         Enter(t0, _a);
-        _model.Wait(t0, _a, timed: true, "S:6");
+        _model.Wait(t0, _a, 0, "S:6");
         Enter(t1, _a);
 
         Assert.DoesNotContain(t0, _model.Enabled());
@@ -238,7 +238,7 @@ public class SchedulerModelTests
         foreach (var w in waiters)
         {
             Enter(w, _a);
-            _model.Wait(w, _a, timed: false, "S:1");
+            _model.Wait(w, _a, Timeout.Infinite, "S:1");
         }
 
         Enter(pulser, _a);
@@ -262,7 +262,7 @@ public class SchedulerModelTests
         foreach (var w in waiters)
         {
             Enter(w, _a);
-            _model.Wait(w, _a, timed: false, "S:1");
+            _model.Wait(w, _a, Timeout.Infinite, "S:1");
         }
 
         Enter(pulser, _a);
@@ -278,7 +278,7 @@ public class SchedulerModelTests
     {
         var t0 = _model.AddThread();
 
-        Assert.Throws<InvalidOperationException>(() => _model.Wait(t0, _a, timed: false, "S:1"));
+        Assert.Throws<InvalidOperationException>(() => _model.Wait(t0, _a, Timeout.Infinite, "S:1"));
         Assert.Throws<InvalidOperationException>(() => _model.Pulse(t0, _a, new PickLast(), "S:1"));
         Assert.Throws<InvalidOperationException>(() => _model.PulseAll(t0, _a, "S:1"));
     }
@@ -288,7 +288,7 @@ public class SchedulerModelTests
     {
         var t0 = _model.AddThread();
         var t1 = _model.AddThread();
-        _model.Pause(t0, Operation.Join(t1, timed: false, "S:9"));
+        _model.Pause(t0, Operation.Join(t1, Timeout.Infinite, "S:9"));
 
         Assert.Empty(_model.Enabled());
 
@@ -301,12 +301,12 @@ public class SchedulerModelTests
     }
 
     [Fact]
-    public void A_timed_join_is_always_enabled_and_times_out_if_the_thread_is_running()
+    public void A_join_with_no_time_left_times_out_if_the_thread_is_running()
     {
         var t0 = _model.AddThread();
         var t1 = _model.AddThread();
 
-        var join = Run(t0, Operation.Join(t1, timed: true, "S:9"));
+        var join = Run(t0, Operation.Join(t1, 0, "S:9"));
 
         Assert.False(join.Result);
         Assert.Equal(new Choice(Of: 1, Timeout: true), join.Event.Choice);

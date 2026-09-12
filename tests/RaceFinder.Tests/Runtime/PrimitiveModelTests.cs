@@ -51,7 +51,7 @@ public class PrimitiveModelTests
 
     private RwLockState RwState => _model.RwLockOf(_obj);
 
-    private Operation Rw(RwMode mode, bool timed = false) => Operation.RwEnter(RwState, mode, timed, "S:1");
+    private Operation Rw(RwMode mode, int timeout = Timeout.Infinite) => Operation.RwEnter(RwState, mode, timeout, "S:1");
 
     [Fact]
     public void A_lock_is_owned_and_reentrant_like_a_monitor()
@@ -112,10 +112,10 @@ public class PrimitiveModelTests
     {
         var semaphore = _model.SemaphoreOf(_obj, currentCount: 1);
 
-        Go(_t0, Operation.SemaphoreWait(semaphore, timed: false, "S:1"));
+        Go(_t0, Operation.SemaphoreWait(semaphore, Timeout.Infinite, "S:1"));
 
         Assert.Equal(0, semaphore.Count);
-        Assert.False(EnabledAt(_t1, Operation.SemaphoreWait(semaphore, timed: false, "S:2")));
+        Assert.False(EnabledAt(_t1, Operation.SemaphoreWait(semaphore, Timeout.Infinite, "S:2")));
         Assert.Equal("@0", _model.SemaphoreRelease(_t0, _obj, 0, 1, "S:3").Target);
         Assert.True(_model.IsEnabled(_t1));
     }
@@ -133,7 +133,7 @@ public class PrimitiveModelTests
     {
         var semaphore = _model.SemaphoreOf(_obj, 0);
 
-        var step = Go(_t0, Operation.SemaphoreWait(semaphore, timed: true, "S:1"));
+        var step = Go(_t0, Operation.SemaphoreWait(semaphore, 0, "S:1"));
 
         Assert.False(step.Result);
         Assert.True(step.Event.Choice.Timeout);
@@ -144,9 +144,9 @@ public class PrimitiveModelTests
     public void Semaphore_permits_are_counted_per_thread()
     {
         var semaphore = _model.SemaphoreOf(_obj, 3);
-        Go(_t0, Operation.SemaphoreWait(semaphore, false, "S:1"));
-        Go(_t1, Operation.SemaphoreWait(semaphore, false, "S:1"));
-        Go(_t1, Operation.SemaphoreWait(semaphore, false, "S:1"));
+        Go(_t0, Operation.SemaphoreWait(semaphore, Timeout.Infinite, "S:1"));
+        Go(_t1, Operation.SemaphoreWait(semaphore, Timeout.Infinite, "S:1"));
+        Go(_t1, Operation.SemaphoreWait(semaphore, Timeout.Infinite, "S:1"));
 
         Assert.Equal([_t0, _t1], semaphore.Holders);
         Assert.Equal(2, semaphore.PermitsOf(_t1));
@@ -251,7 +251,7 @@ public class PrimitiveModelTests
     {
         Go(_t0, Rw(RwMode.Write));
 
-        var step = Go(_t1, Rw(RwMode.Read, timed: true));
+        var step = Go(_t1, Rw(RwMode.Read, timeout: 0));
 
         Assert.False(step.Result);
         Assert.Equal(EventKind.REnter, step.Event.Kind);
@@ -264,7 +264,7 @@ public class PrimitiveModelTests
     {
         var ev = _model.EventOf(_obj, isSet: false);
 
-        Assert.False(EnabledAt(_t0, Operation.EventWait(ev, timed: false, "S:1")));
+        Assert.False(EnabledAt(_t0, Operation.EventWait(ev, Timeout.Infinite, "S:1")));
         Assert.Equal(EventKind.ESet, _model.EventSet(_t1, _obj, false, "S:2").Kind);
         Assert.True(_model.IsEnabled(_t0));
         Assert.Equal(EventKind.EReset, _model.EventReset(_t1, _obj, true, "S:3").Kind);
@@ -278,7 +278,7 @@ public class PrimitiveModelTests
         Go(_t0, Operation.LockEnter(_model.LockOf(_obj), "S:1"));
         _model.Pause(_t1, Operation.LockEnter(_model.LockOf(_obj), "S:2"));
         var semaphore = new object();
-        _model.Pause(_t2, Operation.SemaphoreWait(_model.SemaphoreOf(semaphore, 0), false, "S:3"));
+        _model.Pause(_t2, Operation.SemaphoreWait(_model.SemaphoreOf(semaphore, 0), Timeout.Infinite, "S:3"));
 
         Assert.Equal(
             ["T0 is running", "T1 wants to enter @0, owned by T0 at S:2", "T2 waits on @1, which has no permits left at S:3"],

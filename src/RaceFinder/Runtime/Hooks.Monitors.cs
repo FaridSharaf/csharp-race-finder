@@ -28,37 +28,31 @@ public static partial class Hooks
     }
 
     /// <summary>
-    /// Replaces every <c>Monitor.TryEnter</c> overload. Always enabled; it returns false if another thread
-    /// owns the monitor when it is picked. For a timed overload, "got it before the timeout" is the same
-    /// as being picked after the owner let go.
+    /// Replaces every <c>Monitor.TryEnter</c> overload. Without a timeout it is always enabled, and
+    /// returns false if another thread owns the monitor. With one, it waits on the virtual clock: it gets
+    /// the monitor once it is free, or gives up when its deadline is the earliest.
     /// </summary>
-    public static bool MonitorTryEnter(object obj, string site) => TryEnter(obj, site);
+    public static bool MonitorTryEnter(object obj, string site) => TryEnter(obj, 0, site);
 
-    public static void MonitorTryEnter(object obj, ref bool lockTaken, string site) => TryEnter(obj, ref lockTaken, site);
+    public static void MonitorTryEnter(object obj, ref bool lockTaken, string site) => TryEnter(obj, 0, ref lockTaken, site);
 
     public static bool MonitorTryEnter(object obj, int millisecondsTimeout, string site)
     {
         CheckTimeout(millisecondsTimeout, nameof(millisecondsTimeout));
-        return TryEnter(obj, site);
+        return TryEnter(obj, millisecondsTimeout, site);
     }
 
     public static void MonitorTryEnter(object obj, int millisecondsTimeout, ref bool lockTaken, string site)
     {
         CheckTimeout(millisecondsTimeout, nameof(millisecondsTimeout));
-        TryEnter(obj, ref lockTaken, site);
+        TryEnter(obj, millisecondsTimeout, ref lockTaken, site);
     }
 
-    public static bool MonitorTryEnter(object obj, TimeSpan timeout, string site)
-    {
-        Milliseconds(timeout, nameof(timeout));
-        return TryEnter(obj, site);
-    }
+    public static bool MonitorTryEnter(object obj, TimeSpan timeout, string site) =>
+        TryEnter(obj, Milliseconds(timeout, nameof(timeout)), site);
 
-    public static void MonitorTryEnter(object obj, TimeSpan timeout, ref bool lockTaken, string site)
-    {
-        Milliseconds(timeout, nameof(timeout));
-        TryEnter(obj, ref lockTaken, site);
-    }
+    public static void MonitorTryEnter(object obj, TimeSpan timeout, ref bool lockTaken, string site) =>
+        TryEnter(obj, Milliseconds(timeout, nameof(timeout)), ref lockTaken, site);
 
     /// <summary>Replaces <c>Monitor.Exit(obj)</c>: the real exit, then the model lets go.</summary>
     public static void MonitorExit(object obj, string site)
@@ -83,7 +77,10 @@ public static partial class Hooks
     /// <summary>Replaces <c>Monitor.Wait(obj)</c>. The wake-up is a scheduling point, enabled once pulsed.</summary>
     public static bool MonitorWait(object obj, string site) => Wait(obj, Timeout.Infinite, site);
 
-    /// <summary>A timed wait may also wake up once the monitor is free, and then returns false.</summary>
+    /// <summary>
+    /// A timed wait may also wake when its deadline on the virtual clock is the earliest and the monitor
+    /// is free, and then returns false.
+    /// </summary>
     public static bool MonitorWait(object obj, int millisecondsTimeout, string site)
     {
         CheckTimeout(millisecondsTimeout, nameof(millisecondsTimeout));
@@ -113,15 +110,15 @@ public static partial class Hooks
         }
     }
 
-    private static bool TryEnter(object obj, string site)
+    private static bool TryEnter(object obj, int millisecondsTimeout, string site)
     {
         ArgumentNullException.ThrowIfNull(obj);
         if (Scheduler.Current is not { Run: { } run } me)
         {
-            return Monitor.TryEnter(obj);
+            return Monitor.TryEnter(obj, millisecondsTimeout);
         }
 
-        if (!run.Schedule(me, m => Operation.TryEnter(m.MonitorOf(obj), site)).Result)
+        if (!run.Schedule(me, m => Operation.TryEnter(m.MonitorOf(obj), site, millisecondsTimeout)).Result)
         {
             return false;
         }
@@ -130,7 +127,7 @@ public static partial class Hooks
         return true;
     }
 
-    private static void TryEnter(object obj, ref bool lockTaken, string site)
+    private static void TryEnter(object obj, int millisecondsTimeout, ref bool lockTaken, string site)
     {
         if (lockTaken)
         {
@@ -140,11 +137,11 @@ public static partial class Hooks
         ArgumentNullException.ThrowIfNull(obj);
         if (Scheduler.Current is not { Run: { } run } me)
         {
-            Monitor.TryEnter(obj, ref lockTaken);
+            Monitor.TryEnter(obj, millisecondsTimeout, ref lockTaken);
             return;
         }
 
-        if (run.Schedule(me, m => Operation.TryEnter(m.MonitorOf(obj), site)).Result)
+        if (run.Schedule(me, m => Operation.TryEnter(m.MonitorOf(obj), site, millisecondsTimeout)).Result)
         {
             Monitor.Enter(obj, ref lockTaken);
         }
@@ -163,7 +160,7 @@ public static partial class Hooks
             throw new SynchronizationLockException(UnsynchronizedMessage);
         }
 
-        return run.Wait(me, obj, millisecondsTimeout != Timeout.Infinite, site);
+        return run.Wait(me, obj, millisecondsTimeout, site);
     }
 
     private static void Pulse(object obj, bool all, string site)
