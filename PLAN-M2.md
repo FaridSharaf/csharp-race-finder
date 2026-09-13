@@ -41,6 +41,10 @@ Each run has a virtual clock that starts at 0 ms and moves only when the schedul
 - normally, when its resource allows it (the monitor is free, the event is set, and so on). The clock doesn't move.
 - by timing out, when its deadline is the earliest of all pending deadlines (ties included). Picking it moves the clock to that deadline, if the clock isn't there already.
 
+**Waits that can't finish timing out.** A `Monitor.Wait` that times out has to take the monitor back before it returns. While another thread holds the monitor, such a wait can't time out, and it doesn't count when the earliest deadline is worked out. Without that, a holder that sleeps for longer than the wait's timeout would hold back every deadline and look like a deadlock. Once the monitor is free, the wait times out at once if its deadline has passed. The clock never goes back.
+
+**Timed `TryEnter`.** `Monitor.TryEnter(obj)` and `TryEnter(obj, 0)` have a deadline of now, so they behave as in Milestone 1: always enabled, and busy if the monitor is owned. With a longer timeout, `TryEnter` waits for the monitor until its deadline is the earliest.
+
 **Change from Milestone 1.** In Milestone 1, a timed operation could time out at any step. Now deadlines fire in order: a 100 ms wait can't time out before a 50 ms sleep ends. A timeout can still fire while other threads have work to do, as it can on a busy machine. It's still a choice the strategy makes, so races between a timeout and real work are still explored. The Milestone 1 programs have no timed operations except `Join(0)` and `TryEnter(0)`, whose deadline is now. Their golden logs keep the same events; only the header changes (section 5).
 
 **`Thread.Sleep` and `Thread.Yield`.** `SLEEP` is an operation that can only time out. `Sleep(0)` and `Thread.Yield()` are a `SLEEP` with a deadline of now: a plain scheduling point. `Sleep(Timeout.Infinite)` never times out. A thread in it counts as blocked, and the deadlock report says "sleeps forever".
