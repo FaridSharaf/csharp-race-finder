@@ -386,6 +386,142 @@ public sealed class SchedulerModel
     }
 
     /// <summary>
+    /// Why no thread can go ahead: a wait-for graph with an edge from each blocked thread to each thread
+    /// holding what it waits for, and the shortest cycle in it. Cycles are searched from each thread in
+    /// id order and the first shortest one wins, so the report is the same on every run.
+    /// </summary>
+    public DeadlockReport Deadlock()
+    {
+        var blocked = _threads.Where(t => !t.Ended && t.Pending is not null).ToList();
+        var edges = blocked.ToDictionary(t => t.Id, WaitsFor);
+        var cycle = ShortestCycle(blocked.Select(t => t.Id).ToList(), edges);
+
+        var links = new List<CycleLink>();
+        for (var i = 0; i < cycle.Count; i++)
+        {
+            var thread = _threads[cycle[i]];
+            var previous = _threads[cycle[(i - 1 + cycle.Count) % cycle.Count]];
+            var held = previous.Pending!.Kind == EventKind.Join ? null : previous.Pending.Resource;
+            links.Add(new CycleLink(thread.Id, held?.Name, held?.HeldSince(thread), Wants(thread.Pending!), thread.Pending!.Site));
+        }
+
+        var lines = _threads.Where(t => !t.Ended)
+            .Select(t => new BlockedThread(t.Id, t.Pending is { } op ? Wants(op) : "is running", t.Pending?.Site ?? "", edges.GetValueOrDefault(t.Id, []), Describe(t)))
+            .ToList();
+        return new DeadlockReport(links, lines);
+    }
+
+    /// <summary>The threads holding what <paramref name="thread"/> waits for, in id order, without itself.</summary>
+    private IReadOnlyList<int> WaitsFor(ManagedThread thread)
+    {
+        var op = thread.Pending!;
+        IEnumerable<ManagedThread?> holders = op.Kind switch
+        {
+            EventKind.MEnter or EventKind.MTry or EventKind.LEnter or EventKind.LTry => [op.Monitor!.Owner],
+            EventKind.Wake when op.Monitor!.IsPulsed(thread) || op.Timed => [op.Monitor.Owner],
+            EventKind.Join => [op.Thread],
+            EventKind.SWait => ((SemaphoreState)op.Resource!).Holders,
+            EventKind.REnter or EventKind.UEnter or EventKind.WEnter => RwBlockers(thread, (RwLockState)op.Resource!, op.Mode!.Value),
+            _ => [],
+        };
+
+        return holders.OfType<ManagedThread>().Where(h => h != thread).Select(h => h.Id).Distinct().Order().ToList();
+    }
+
+    private IEnumerable<ManagedThread?> RwBlockers(ManagedThread thread, RwLockState rwLock, RwMode mode)
+    {
+        yield return rwLock.Writer;
+        if (mode != RwMode.Read)
+        {
+            yield return rwLock.Upgradeable;
+        }
+
+        if (mode == RwMode.Write)
+        {
+            foreach (var reader in rwLock.Readers)
+            {
+                yield return reader;
+            }
+        }
+        else if (rwLock.Writer is null && (mode == RwMode.Read || rwLock.Upgradeable is null))
+        {
+            // Held back by a writer that is waiting for the lock.
+            foreach (var other in _threads.Where(t => t != thread && !t.Ended && t.Pending is { Kind: EventKind.WEnter } w && w.Resource == rwLock))
+            {
+                yield return other;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The shortest cycle in the graph, starting at its first thread in id order that has one; empty if
+    /// there is none. A breadth-first search from each thread finds the shortest way back to it.
+    /// </summary>
+    private static List<int> ShortestCycle(IReadOnlyList<int> nodes, Dictionary<int, IReadOnlyList<int>> edges)
+    {
+        List<int> best = [];
+        foreach (var start in nodes)
+        {
+            var parent = new Dictionary<int, int>();
+            var queue = new Queue<int>([start]);
+            var found = false;
+            while (queue.Count > 0 && !found)
+            {
+                var node = queue.Dequeue();
+                foreach (var next in edges.GetValueOrDefault(node, []))
+                {
+                    if (next == start)
+                    {
+                        parent[start] = node;
+                        found = true;
+                        break;
+                    }
+
+                    if (edges.ContainsKey(next) && parent.TryAdd(next, node))
+                    {
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                continue;
+            }
+
+            var path = new List<int>();
+            var at = parent[start];
+            while (at != start)
+            {
+                path.Add(at);
+                at = parent[at];
+            }
+
+            path.Add(start);
+            path.Reverse();
+            if (best.Count == 0 || path.Count < best.Count)
+            {
+                best = path;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>What the operation waits for, the way a report says it.</summary>
+    private static string Wants(Operation op) => op.Kind switch
+    {
+        EventKind.Join => $"joins {op.Thread}",
+        EventKind.Wake => $"wants {op.Resource!.Name} back after waiting",
+        EventKind.SWait => $"waits on {op.Resource!.Name}",
+        EventKind.EWait => $"waits on {op.Resource!.Name}",
+        EventKind.REnter or EventKind.UEnter or EventKind.WEnter => $"wants {op.Mode!.Value.ToString().ToLowerInvariant()} mode of {op.Resource!.Name}",
+        EventKind.Sleep => "sleeps forever",
+        _ when op.Resource is { } r => $"wants {r.Name}",
+        _ => $"is paused at {LogText.EventName(op.Kind)}",
+    };
+
+    /// <summary>
     /// One line per thread that has not ended, saying what it is stuck on. Used in deadlock reports.
     /// </summary>
     public IReadOnlyList<string> DescribeBlocked() =>
