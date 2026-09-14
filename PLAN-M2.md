@@ -82,10 +82,12 @@ lock cycle: T1 -> T2 -> T1
   T1 holds @0 (since LockOrderDeadlock.Transfer:24) and wants @1 at LockOrderDeadlock.Transfer:26
   T2 holds @1 (since LockOrderDeadlock.Transfer:24) and wants @0 at LockOrderDeadlock.Transfer:26
 also blocked:
-  T0 joins T1, which has not ended, at LockOrderDeadlock.Run:17
+  T0 joins T1, which has not ended at LockOrderDeadlock.Run:17
 ```
 
-When there is no cycle, the first line is `no lock cycle`, followed by one line per thread, as in Milestone 1. That happens when everyone waits on an event that nobody can set, or on a pulse that never comes. The report goes into the outcome's message, which replay shows but doesn't compare. It is also on `RunResult.Deadlock`, as a list of `(Thread, Holds, Wants, Site)`, for tests and, later, the viewer. The "since" sites need the model to remember where each resource was taken; that is one field per owner.
+When there is no cycle, the first line is `no lock cycle`, followed by one line per thread, as in Milestone 1. That happens when everyone waits on an event that nobody can set, or on a pulse that never comes. A join in the cycle holds nothing, so the next thread's line says only what it wants, for example `T2 wants @0 at B:1` after `T1 holds @0 (since A:1) and joins T2 at A:2`.
+
+The report goes into the outcome's message, which replay shows but doesn't compare. It is also on `RunReport.Deadlock` and `RunResult.Deadlock`, as a `DeadlockReport`: the cycle's links (thread, what it holds, since where, what it wants, where), and every blocked thread with the threads it waits for. Each resource remembers where each holder took it, for the "since" sites. The golden logs of the two deadlocking Milestone 1 programs change only in their message line.
 
 ## 4. PCT search
 
