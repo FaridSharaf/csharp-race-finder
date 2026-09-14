@@ -211,20 +211,20 @@ public sealed class SchedulerModel
                 target = started.Name;
                 break;
             case EventKind.MEnter:
-                op.Monitor!.Enter(thread);
+                op.Monitor!.Enter(thread, op.Site);
                 break;
             case EventKind.MTry:
                 busy = !ready;
                 if (ready)
                 {
-                    op.Monitor!.Enter(thread);
+                    op.Monitor!.Enter(thread, op.Site);
                 }
 
                 result = ready;
                 break;
             case EventKind.Wake:
                 // A wait that times out still takes the monitor back first; it is free, or it couldn't be picked.
-                result = op.Monitor!.Wake(thread);
+                result = op.Monitor!.Wake(thread, op.Site);
                 timeout = !result;
                 break;
             case EventKind.Join:
@@ -259,13 +259,13 @@ public sealed class SchedulerModel
         switch (op.Resource)
         {
             case MonitorState lockState when op.Kind is EventKind.LEnter or EventKind.LTry:
-                lockState.Enter(thread);
+                lockState.Enter(thread, op.Site);
                 break;
             case SemaphoreState semaphore when op.Kind == EventKind.SWait:
-                semaphore.Take(thread);
+                semaphore.Take(thread, op.Site);
                 break;
             case RwLockState rwLock when op.Mode is { } mode:
-                rwLock.Enter(thread, mode);
+                rwLock.Enter(thread, mode, op.Site);
                 break;
             case EventState when op.Kind == EventKind.EWait:
                 break;

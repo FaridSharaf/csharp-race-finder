@@ -8,6 +8,7 @@ namespace RaceFinder.Runtime;
 public sealed class SemaphoreState : ResourceState
 {
     private readonly SortedDictionary<int, (ManagedThread Thread, int Permits)> _held = [];
+    private readonly Dictionary<int, string> _since = [];
 
     internal SemaphoreState(int id, int count)
         : base(id)
@@ -23,7 +24,10 @@ public sealed class SemaphoreState : ResourceState
 
     public int PermitsOf(ManagedThread thread) => _held.TryGetValue(thread.Id, out var h) ? h.Permits : 0;
 
-    internal void Take(ManagedThread thread)
+    /// <summary>Where the thread took the first of the permits it still holds.</summary>
+    public override string? HeldSince(ManagedThread thread) => _since.GetValueOrDefault(thread.Id);
+
+    internal void Take(ManagedThread thread, string site)
     {
         if (Count == 0)
         {
@@ -31,6 +35,7 @@ public sealed class SemaphoreState : ResourceState
         }
 
         Count--;
+        _since.TryAdd(thread.Id, site);
         _held[thread.Id] = (thread, PermitsOf(thread) + 1);
     }
 
@@ -56,6 +61,7 @@ public sealed class SemaphoreState : ResourceState
         if (held - dropped == 0)
         {
             _held.Remove(thread.Id);
+            _since.Remove(thread.Id);
         }
         else
         {

@@ -8,6 +8,9 @@ public sealed class EventState : ResourceState
 
     public bool IsSet { get; private set; }
 
+    /// <summary>Nobody holds an event.</summary>
+    public override string? HeldSince(ManagedThread thread) => null;
+
     internal void Set() => IsSet = true;
 
     internal void Reset() => IsSet = false;

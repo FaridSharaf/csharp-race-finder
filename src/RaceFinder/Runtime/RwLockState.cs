@@ -20,6 +20,7 @@ public enum RwMode
 public sealed class RwLockState : ResourceState
 {
     private readonly SortedDictionary<int, (ManagedThread Thread, int Count)> _readers = [];
+    private readonly Dictionary<(int Thread, RwMode Mode), string> _since = [];
     private int _writeCount;
     private int _upgradeCount;
 
@@ -34,6 +35,12 @@ public sealed class RwLockState : ResourceState
 
     /// <summary>Threads holding the read lock, in id order.</summary>
     public IReadOnlyList<ManagedThread> Readers => _readers.Values.Select(r => r.Thread).ToList();
+
+    /// <summary>Where the thread took the strongest mode it holds: write, then upgradeable, then read.</summary>
+    public override string? HeldSince(ManagedThread thread) =>
+        new[] { RwMode.Write, RwMode.Upgradeable, RwMode.Read }
+            .Select(mode => _since.GetValueOrDefault((thread.Id, mode)))
+            .FirstOrDefault(site => site is not null);
 
     public bool Holds(ManagedThread thread, RwMode mode) => mode switch
     {
@@ -66,8 +73,9 @@ public sealed class RwLockState : ResourceState
         };
     }
 
-    internal void Enter(ManagedThread thread, RwMode mode)
+    internal void Enter(ManagedThread thread, RwMode mode, string site)
     {
+        _since.TryAdd((thread.Id, mode), site);
         switch (mode)
         {
             case RwMode.Read:
@@ -99,6 +107,7 @@ public sealed class RwLockState : ResourceState
                 if (count == 0)
                 {
                     _readers.Remove(thread.Id);
+                    _since.Remove((thread.Id, RwMode.Read));
                 }
                 else
                 {
@@ -110,6 +119,7 @@ public sealed class RwLockState : ResourceState
                 if (--_upgradeCount == 0)
                 {
                     Upgradeable = null;
+                    _since.Remove((thread.Id, RwMode.Upgradeable));
                 }
 
                 break;
@@ -117,6 +127,7 @@ public sealed class RwLockState : ResourceState
                 if (--_writeCount == 0)
                 {
                     Writer = null;
+                    _since.Remove((thread.Id, RwMode.Write));
                 }
 
                 break;

@@ -14,5 +14,11 @@ public abstract class ResourceState
 
     public string Name => Operation.ObjectName(Id);
 
+    /// <summary>
+    /// Where <paramref name="thread"/> took the hold it has on this object, for deadlock reports, or
+    /// null if it holds nothing here.
+    /// </summary>
+    public abstract string? HeldSince(ManagedThread thread);
+
     public override string ToString() => Name;
 }

@@ -28,15 +28,25 @@ public sealed class MonitorState : ResourceState
     /// <summary>Waiting threads that have not been pulsed yet, in the order they started waiting.</summary>
     public IReadOnlyList<ManagedThread> Unpulsed => _waiters.Where(w => !w.Pulsed).Select(w => w.Thread).ToList();
 
+    /// <summary>Where <see cref="Owner"/> entered the monitor first, or took it back after waiting.</summary>
+    public string? OwnerSite { get; private set; }
+
     public bool IsFreeFor(ManagedThread thread) => Owner is null || Owner == thread;
+
+    public override string? HeldSince(ManagedThread thread) => Owner == thread ? OwnerSite : null;
 
     public bool IsPulsed(ManagedThread thread) => Find(thread).Pulsed;
 
-    internal void Enter(ManagedThread thread)
+    internal void Enter(ManagedThread thread, string site)
     {
         if (!IsFreeFor(thread))
         {
             throw new InvalidOperationException($"{thread} cannot enter {Name}: it is owned by {Owner}");
+        }
+
+        if (Count == 0)
+        {
+            OwnerSite = site;
         }
 
         Owner = thread;
@@ -49,6 +59,7 @@ public sealed class MonitorState : ResourceState
         if (--Count == 0)
         {
             Owner = null;
+            OwnerSite = null;
         }
     }
 
@@ -58,6 +69,7 @@ public sealed class MonitorState : ResourceState
         RequireOwner(thread, "wait on");
         _waiters.Add(new Waiter(thread, Count));
         Owner = null;
+        OwnerSite = null;
         Count = 0;
     }
 
@@ -67,7 +79,7 @@ public sealed class MonitorState : ResourceState
     /// Takes the thread out of the wait queue and gives it the monitor back with its old count.
     /// Returns true if it was pulsed, false if its timeout ran out first.
     /// </summary>
-    internal bool Wake(ManagedThread thread)
+    internal bool Wake(ManagedThread thread, string site)
     {
         if (!IsFree)
         {
@@ -77,6 +89,7 @@ public sealed class MonitorState : ResourceState
         var waiter = Find(thread);
         _waiters.Remove(waiter);
         Owner = thread;
+        OwnerSite = site;
         Count = waiter.SavedCount;
         return waiter.Pulsed;
     }
