@@ -5,7 +5,7 @@ run	2
 run-seed	269548474
 search	random
 outcome	FAIL_DEADLOCK
-message	T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.PulseWrongThread.Run:25\nT1 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Produce:39\nT3 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Consume:56
+message	no lock cycle\n  T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.PulseWrongThread.Run:25\n  T1 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Produce:39\n  T3 waits on @0 and was never pulsed at RaceFinder.Programs.Buggy.PulseWrongThread.Consume:56
 
 #	thread	event	target	site	choice
 1	T0	BEGIN			of 1

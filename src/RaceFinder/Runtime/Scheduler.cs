@@ -26,6 +26,7 @@ public sealed class Scheduler
     // Null while the controller has the turn.
     private ManagedThread? _turn;
     private Outcome? _failure;
+    private DeadlockReport? _deadlock;
     private volatile bool _aborting;
     private volatile bool _finished;
 
@@ -60,7 +61,7 @@ public sealed class Scheduler
             try
             {
                 var outcome = scheduler.Control(() => factory().Run());
-                return new RunReport(outcome, scheduler._events.ToArray());
+                return new RunReport(outcome, scheduler._events.ToArray(), scheduler._deadlock);
             }
             finally
             {
@@ -132,7 +133,13 @@ public sealed class Scheduler
             var enabled = _model.Enabled();
             if (enabled.Count == 0)
             {
-                return _model.AllEnded ? Finish() : new Outcome(OutcomeKind.FailDeadlock, Message: string.Join("\n", _model.DescribeBlocked()));
+                if (_model.AllEnded)
+                {
+                    return Finish();
+                }
+
+                _deadlock = _model.Deadlock();
+                return new Outcome(OutcomeKind.FailDeadlock, Message: _deadlock.ToString());
             }
 
             if (_events.Count >= _options.MaxSteps)

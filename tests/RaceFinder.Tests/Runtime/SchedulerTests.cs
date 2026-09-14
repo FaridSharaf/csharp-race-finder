@@ -127,9 +127,11 @@ public class SchedulerTests
     {
         var (_, report) = Find(() => new LockOrder(sameOrder: false), OutcomeKind.FailDeadlock);
 
-        Assert.Contains("T1 wants to enter @1, owned by T2 at Left:2", report.Outcome.Message);
-        Assert.Contains("T2 wants to enter @0, owned by T1 at Right:2", report.Outcome.Message);
-        Assert.Contains("T0 joins T1, which has not ended", report.Outcome.Message);
+        Assert.StartsWith("lock cycle: T1 -> T2 -> T1\n", report.Outcome.Message);
+        Assert.Contains("  T1 holds @0 (since Left:1) and wants @1 at Left:2", report.Outcome.Message);
+        Assert.Contains("  T2 holds @1 (since Right:1) and wants @0 at Right:2", report.Outcome.Message);
+        Assert.Contains("also blocked:\n  T0 joins T1, which has not ended", report.Outcome.Message);
+        Assert.Equal(report.Deadlock!.ToString(), report.Outcome.Message);
     }
 
     [Fact]

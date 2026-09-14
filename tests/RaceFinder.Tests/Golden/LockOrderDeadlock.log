@@ -5,7 +5,7 @@ run	2
 run-seed	269548474
 search	random
 outcome	FAIL_DEADLOCK
-message	T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.LockOrderDeadlock.Run:16\nT1 wants to enter @1, owned by T2 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25\nT2 wants to enter @0, owned by T1 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25
+message	lock cycle: T1 -> T2 -> T1\n  T1 holds @0 (since RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:23) and wants @1 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25\n  T2 holds @1 (since RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:23) and wants @0 at RaceFinder.Programs.Buggy.LockOrderDeadlock.Transfer:25\nalso blocked:\n  T0 joins T1, which has not ended at RaceFinder.Programs.Buggy.LockOrderDeadlock.Run:16
 
 #	thread	event	target	site	choice
 1	T0	BEGIN			of 1

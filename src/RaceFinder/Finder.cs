@@ -48,7 +48,7 @@ public static class Finder
 
             if (failed)
             {
-                return new RunResult(program.Name, options.Seed, run + 1, log, path);
+                return new RunResult(program.Name, options.Seed, run + 1, log, path) { Deadlock = report.Deadlock };
             }
         }
 

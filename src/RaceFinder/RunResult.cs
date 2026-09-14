@@ -10,6 +10,9 @@ namespace RaceFinder;
 /// <param name="LogPath">Where that log was written, or null.</param>
 public sealed record RunResult(string Program, int Seed, int Runs, RunLog? Failure, string? LogPath)
 {
+    /// <summary>For a deadlock, who waits for what and the lock cycle, if there is one. The same text is the outcome's message.</summary>
+    public Runtime.DeadlockReport? Deadlock { get; init; }
+
     /// <summary>How exploration ended: PASS if every run passed, otherwise the failing run's outcome.</summary>
     public Outcome Outcome => Failure?.Outcome ?? Outcome.Pass;
 
