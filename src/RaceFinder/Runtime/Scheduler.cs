@@ -336,6 +336,61 @@ public sealed class Scheduler
         }
     }
 
+    /// <summary>
+    /// The real call of a granted step returned: let the model catch up (the thread now holds the lock,
+    /// the permit or the read/write mode). A real call that throws never gets here.
+    /// </summary>
+    internal void Completed(ManagedThread me, Step step)
+    {
+        if (step.Completes is not { } op)
+        {
+            return;
+        }
+
+        lock (_sync)
+        {
+            Guard(() => _model.Complete(me, op));
+        }
+    }
+
+    /// <summary>
+    /// Records an operation that isn't a scheduling point, after its real call returned: a lock exit, a
+    /// release, a set or reset. While the run is aborting the model is still updated, but nothing is logged.
+    /// </summary>
+    internal void Note(ManagedThread me, Func<SchedulerModel, LogEvent> change)
+    {
+        lock (_sync)
+        {
+            if (_aborting)
+            {
+                try
+                {
+                    change(_model);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Unwinding can exit things in an order the model doesn't expect; nothing is logged anyway.
+                }
+
+                return;
+            }
+
+            Guard(() => Record(change(_model)));
+        }
+    }
+
+    /// <summary>The virtual clock, in milliseconds since the run began.</summary>
+    internal long Now
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _model.Now;
+            }
+        }
+    }
+
     internal void Pulse(ManagedThread me, object obj, bool all, string site)
     {
         lock (_sync)
