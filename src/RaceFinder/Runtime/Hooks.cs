@@ -28,6 +28,21 @@ public static partial class Hooks
     /// </summary>
     public static Type TypeFromHandle(RuntimeTypeHandle handle) => Type.GetTypeFromHandle(handle)!;
 
+    /// <summary>
+    /// Put in front of a call the race finder can't control yet, such as <c>SemaphoreSlim.WaitAsync</c>
+    /// or <c>WaitHandle.WaitOne</c>; the call itself stays. In a run it is a tool error naming the call,
+    /// and the thread unwinds at once rather than blocking where the scheduler can't see it.
+    /// Outside a run it does nothing.
+    /// </summary>
+    public static void Unsupported(string member, string site)
+    {
+        if (Scheduler.Current is { Run: { } run } me)
+        {
+            run.ToolFailure($"{me} calls {member} at {site}, which the race finder doesn't support yet");
+            throw new RunAbortedException();
+        }
+    }
+
     private static int Milliseconds(TimeSpan timeout, string name)
     {
         var ms = (long)timeout.TotalMilliseconds;
