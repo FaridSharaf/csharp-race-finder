@@ -142,7 +142,8 @@ public class RewriteTests
 
         var result = AssemblyRewriter.Rewrite(copy);
 
-        Assert.Matches(@"^\d+ calls, \d+ volatile field accesses, \d+ synchronized methods and \d+ static constructors rewritten$", result);
+        // UsesWaitAsync and UsesAutoResetEvent make the two calls the race finder can't control yet.
+        Assert.Matches(@"^\d+ calls, \d+ volatile field accesses, \d+ synchronized methods and \d+ static constructors rewritten; 2 unsupported calls marked$", result);
     }
 
     [Fact]
