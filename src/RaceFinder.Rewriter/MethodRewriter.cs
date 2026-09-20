@@ -24,10 +24,14 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
     private MethodReference? _volatileRead;
     private MethodReference? _volatileWrite;
     private MethodReference? _atomic;
+    private MethodReference? _unsupported;
 
     public int Calls { get; private set; }
 
     public int Fields { get; private set; }
+
+    /// <summary>Calls the race finder can't control yet, each now led by <c>Hooks.Unsupported</c>.</summary>
+    public int UnsupportedCalls { get; private set; }
 
     public int Synchronized { get; private set; }
 
@@ -40,6 +44,8 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
     private MethodReference VolatileWriteHook => _volatileWrite ??= Import("VolatileWrite", "System.Object", "System.String", "System.String");
 
     private MethodReference AtomicHook => _atomic ??= Import("Atomic", "System.String", "System.String");
+
+    private MethodReference UnsupportedHook => _unsupported ??= Import("Unsupported", "System.String", "System.String");
 
     public void Rewrite(MethodDefinition method)
     {
@@ -102,6 +108,16 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
             // ldstr site; call hook. The hook takes the same arguments plus the site.
             Replace(il, instruction, il.Create(OpCodes.Ldstr, site), il.Create(OpCodes.Call, module.ImportReference(hook)));
             Calls++;
+            return;
+        }
+
+        if (HookSet.Unsupported(target) is { } member)
+        {
+            // ldstr member; ldstr site; call Unsupported; then the call as it was, prefix included.
+            var anchor = instruction.Previous is { OpCode.OpCodeType: OpCodeType.Prefix } prefix ? prefix : instruction;
+            var again = anchor == instruction ? il.Create(instruction.OpCode, target) : Clone(il, anchor);
+            Replace(il, anchor, il.Create(OpCodes.Ldstr, member), il.Create(OpCodes.Ldstr, site), il.Create(OpCodes.Call, UnsupportedHook), again);
+            UnsupportedCalls++;
             return;
         }
 
@@ -334,6 +350,14 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
     /// Turns <paramref name="original"/> into the first of <paramref name="code"/> and inserts the rest
     /// after it, so whatever pointed at the original instruction now points at the new code.
     /// </summary>
+    /// <summary>A copy of a prefix instruction such as <c>constrained.</c> or <c>tail.</c>.</summary>
+    private static Instruction Clone(ILProcessor il, Instruction prefix) => prefix.Operand switch
+    {
+        null => il.Create(prefix.OpCode),
+        TypeReference type => il.Create(prefix.OpCode, type),
+        _ => throw new InvalidOperationException($"can't copy the prefix {prefix}"),
+    };
+
     private static void Replace(ILProcessor il, Instruction original, params Instruction[] code)
     {
         original.OpCode = code[0].OpCode;
