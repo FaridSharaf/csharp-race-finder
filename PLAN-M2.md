@@ -124,9 +124,10 @@ Version 2 adds the following to the format:
 
 The mappings get new entries in `HookSet`, all built the same way as the `Monitor` ones (prefix plus parameters plus site):
 
-- `System.Threading.Lock` → `Lock*`, plus `Lock+Scope::Dispose` → `LockScopeExit(ref Scope, site)`
+- `System.Threading.Lock` → `Lock*`, plus `Lock+Scope::Dispose` → `LockScopeDispose(ref Scope, site)`
 - `SemaphoreSlim` → `Semaphore*`, `ReaderWriterLockSlim` → `RwLock*`, `ManualResetEventSlim` → `Event*`
-- `Thread::Sleep`, `Thread::Yield` → `Sleep`, `Yield`
+- `Thread::Sleep`, `Thread::Yield` → `ThreadSleep`, `ThreadYield`
+- the clocks → `Clock*` (`ClockUtcNow`, `ClockTickCount64`, `ClockTimestamp`, ...), and the `Stopwatch` members → `Stopwatch*`. Their hooks have other names than the members, so `HookSet` maps them one by one
 - the clock members listed in section 2, mapped to `Clock*`
 - `System.Threading.Timer` constructors, `Change` and `Dispose` → `Timer*`
 - a list of unsupported members that get `Hooks.Unsupported` in front of them (section 1)
