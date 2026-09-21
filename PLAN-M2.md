@@ -51,16 +51,19 @@ Each run has a virtual clock that starts at 0 ms and moves only when the schedul
 
 **Clocks.** The rewriter routes the following through the virtual clock during a run: `DateTime.UtcNow`, `DateTime.Now`, `DateTimeOffset.UtcNow`, `DateTimeOffset.Now`, `Environment.TickCount`, `Environment.TickCount64`, `Stopwatch.GetTimestamp()` and the `Stopwatch` instance members. For `Stopwatch` instances, the hooks keep the start time and the elapsed time in a `ConditionalWeakTable`. The clock reads 2026-01-01T00:00:00Z plus virtual time, and local time uses a fixed offset of 0, so a run gives the same values on every machine. Reading a clock isn't a scheduling point and isn't logged. Its value depends only on the schedule, so replay gets the same value too. Outside a run, every clock hook returns the real time.
 
-**Timers.** `new Timer(callback, state, due, period)` in rewritten code starts a managed timer thread, named by start order like any other thread. That thread runs in a loop:
+**Timers.** `new Timer(callback, state, due, period)` in rewritten code is a `START` that makes a managed timer thread, named by start order like any other thread. In a run, the real `Timer` the program gets back never fires; it only stands for the timer in `Change` and `Dispose`. The timer thread runs in a loop:
 
-1. `SLEEP` until the due time
+1. `SLEEP @n` until the due time. The timer is armed when it is made, so this is the thread's first pause, in place of `BEGIN`.
 2. run the callback
-3. if there is a period, `SLEEP` for it and repeat; otherwise end
+3. if the callback changed the timer, wait for that due time; else, if there is a period, `SLEEP` for it and repeat; else wait until `Change` arms the timer again
+
+`Dispose` lets the waiting thread go ahead without firing, and it ends. A thread waiting on a stopped timer can't time out, so a run where everyone else waits for it is a deadlock, and the report says the timer is not due. `using` on a timer compiles to `IDisposable.Dispose`, so that call goes through a hook too, which disposes anything but a timer as before.
 
 `Change` and `Dispose` update the timer's deadline, which is logged as the non-decision events `TCHANGE` and `TSTOP`. Timer threads don't keep a run alive: once every other thread has ended, the run ends, and pending firings are dropped. As a result, a periodic timer no longer runs forever. Two limits come with this:
 
 - A real `Timer` can run its callback again while the previous call is still running. Here it can't, because one timer has one thread.
 - Overloads that take a `TimerCallback` with `Timeout.Infinite` work, and `System.Timers.Timer` isn't supported (`Hooks.Unsupported`).
+- A timer thread paused inside its callback when the other threads end is stopped there, like a background thread when a process exits.
 
 ## 3. Deadlock reports with the lock cycle
 
