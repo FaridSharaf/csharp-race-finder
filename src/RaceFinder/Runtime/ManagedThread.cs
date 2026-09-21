@@ -30,6 +30,9 @@ public sealed class ManagedThread
 
     public bool IsPaused => Pending is not null;
 
+    /// <summary>A timer's thread. Timer threads don't keep a run alive.</summary>
+    public bool IsTimer { get; internal set; }
+
     // Set and read only by the runtime, under the scheduler's lock.
 
     /// <summary>The run this thread belongs to.</summary>

@@ -32,11 +32,18 @@ public sealed class SchedulerModel
     private readonly Dictionary<int, SemaphoreState> _semaphores = [];
     private readonly Dictionary<int, RwLockState> _rwLocks = [];
     private readonly Dictionary<int, EventState> _events = [];
+    private readonly Dictionary<int, TimerState> _timers = [];
 
     /// <summary>All threads in id order, ended ones included.</summary>
     public IReadOnlyList<ManagedThread> Threads => _threads;
 
     public bool AllEnded => _threads.All(t => t.Ended);
+
+    /// <summary>
+    /// Every thread has ended, except timer threads. Those don't keep a run alive, so the run is over and
+    /// their pending firings are dropped.
+    /// </summary>
+    public bool IsOver => _threads.All(t => t.Ended || t.IsTimer);
 
     /// <summary>
     /// The virtual clock, in milliseconds since the run began. It moves only when a thread is picked to
@@ -95,6 +102,10 @@ public sealed class SchedulerModel
     public EventState EventOf(object manualResetEvent, bool isSet) =>
         StateOf(_events, manualResetEvent, id => new EventState(id, isSet));
 
+    /// <summary>The model of a <c>Timer</c>; the due time and period are used the first time only, when it is made.</summary>
+    public TimerState TimerOf(object timer, int dueTime = Timeout.Infinite, int period = Timeout.Infinite) =>
+        StateOf(_timers, timer, id => new TimerState(id, dueTime, period));
+
     private TState StateOf<TState>(Dictionary<int, TState> states, object obj, Func<int, TState> create)
     {
         var id = ObjectId(obj);
@@ -122,6 +133,13 @@ public sealed class SchedulerModel
     private void SetPending(ManagedThread thread, Operation operation)
     {
         thread.Pending = operation;
+        if (operation is { Kind: EventKind.Sleep, Resource: TimerState timer })
+        {
+            timer.Fired(Now);
+            thread.Deadline = timer.Due;
+            return;
+        }
+
         thread.Deadline = operation.Timed ? Now + operation.Timeout : null;
     }
 
@@ -149,7 +167,7 @@ public sealed class SchedulerModel
         EventKind.Wake => op.Monitor!.IsFree && op.Monitor.IsPulsed(thread),
         EventKind.Join => op.Thread!.Ended,
         EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait => IsAvailable(thread, op),
-        EventKind.Sleep => false,
+        EventKind.Sleep => op.Resource is TimerState { Disposed: true },
         EventKind.Begin or EventKind.Start or EventKind.VRead or EventKind.VWrite or EventKind.Atomic => true,
         _ => throw new InvalidOperationException($"{thread} is paused at {op.Kind}, which is not a scheduling point"),
     };
@@ -209,6 +227,22 @@ public sealed class SchedulerModel
             case EventKind.Start:
                 started = AddThread();
                 target = started.Name;
+                if (op.Resource is TimerState newTimer)
+                {
+                    started.IsTimer = true;
+                    newTimer.Thread = started;
+                    newTimer.Start(Now);
+                }
+
+                break;
+            case EventKind.Sleep when op.Resource is TimerState timer:
+                // Disposed: the thread ends. Otherwise the timer fires and the thread runs the callback.
+                result = !ready;
+                if (result)
+                {
+                    timer.Fire();
+                }
+
                 break;
             case EventKind.MEnter:
                 op.Monitor!.Enter(thread, op.Site);
@@ -377,6 +411,32 @@ public sealed class SchedulerModel
         return Event(thread, EventKind.EReset, state.Name, site);
     }
 
+    /// <summary><c>timer.Change(due, period)</c>. Not a scheduling point; the timer's thread gets the new deadline.</summary>
+    public LogEvent TimerChange(ManagedThread thread, object timerObject, int dueTime, int period, string site)
+    {
+        var timer = TimerOf(timerObject);
+        timer.Change(Now, dueTime, period);
+        UpdateTimerThread(timer);
+        return Event(thread, EventKind.TChange, timer.Describe(Now), site);
+    }
+
+    /// <summary><c>timer.Dispose()</c>. The timer's thread can go ahead and end.</summary>
+    public LogEvent TimerStop(ManagedThread thread, object timerObject, string site)
+    {
+        var timer = TimerOf(timerObject);
+        timer.Dispose();
+        UpdateTimerThread(timer);
+        return Event(thread, EventKind.TStop, timer.Name, site);
+    }
+
+    private static void UpdateTimerThread(TimerState timer)
+    {
+        if (timer.Thread is { Pending: { Kind: EventKind.Sleep, Resource: TimerState waitingOn } } thread && waitingOn == timer)
+        {
+            thread.Deadline = timer.Due;
+        }
+    }
+
     public LogEvent End(ManagedThread thread)
     {
         thread.Pending = null;
@@ -516,6 +576,7 @@ public sealed class SchedulerModel
         EventKind.SWait => $"waits on {op.Resource!.Name}",
         EventKind.EWait => $"waits on {op.Resource!.Name}",
         EventKind.REnter or EventKind.UEnter or EventKind.WEnter => $"wants {op.Mode!.Value.ToString().ToLowerInvariant()} mode of {op.Resource!.Name}",
+        EventKind.Sleep when op.Resource is { } timer => $"is the thread of timer {timer.Name}, which is not due",
         EventKind.Sleep => "sleeps forever",
         _ when op.Resource is { } r => $"wants {r.Name}",
         _ => $"is paused at {LogText.EventName(op.Kind)}",
@@ -545,6 +606,7 @@ public sealed class SchedulerModel
             EventKind.SWait => $"waits on {op.Resource!.Name}, which has no permits left",
             EventKind.REnter or EventKind.UEnter or EventKind.WEnter => $"wants {op.Mode!.Value.ToString().ToLowerInvariant()} mode of {op.Resource!.Name}, {DescribeBlocker(thread, (RwLockState)op.Resource, op.Mode.Value)}",
             EventKind.EWait => $"waits on {op.Resource!.Name}, which is not set",
+            EventKind.Sleep when op.Resource is { } timer => $"is the thread of timer {timer.Name}, which is not due",
             EventKind.Sleep => "sleeps forever",
             _ => $"is paused at {LogText.EventName(op.Kind)}",
         };

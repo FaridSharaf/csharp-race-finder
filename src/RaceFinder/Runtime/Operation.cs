@@ -53,6 +53,15 @@ public sealed record Operation
 
     public static Operation Start(string site) => new(EventKind.Start, site);
 
+    /// <summary><c>new Timer(...)</c>: a START whose new thread is the timer's.</summary>
+    public static Operation TimerStart(TimerState timer, string site) => new(EventKind.Start, site) { Resource = timer };
+
+    /// <summary>
+    /// A timer's thread waiting to fire: a SLEEP on the timer, with the timer's due time as its deadline.
+    /// It goes ahead with no timeout once the timer is disposed, and the thread then ends.
+    /// </summary>
+    public static Operation TimerWait(TimerState timer, string site) => new(EventKind.Sleep, site) { Resource = timer, Timeout = System.Threading.Timeout.Infinite };
+
     public static Operation Join(ManagedThread thread, int timeout, string site) =>
         new(EventKind.Join, site) { Thread = thread, Timeout = Check(timeout) };
 
