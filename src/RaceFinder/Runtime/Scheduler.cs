@@ -130,13 +130,15 @@ public sealed class Scheduler
                 return failure;
             }
 
+            if (_model.IsOver)
+            {
+                // Timer threads may still be waiting to fire; they don't keep the run alive.
+                return Finish();
+            }
+
             var enabled = _model.Enabled();
             if (enabled.Count == 0)
             {
-                if (_model.AllEnded)
-                {
-                    return Finish();
-                }
 
                 _deadlock = _model.Deadlock();
                 return new Outcome(OutcomeKind.FailDeadlock, Message: _deadlock.ToString());
@@ -263,13 +265,17 @@ public sealed class Scheduler
         return step;
     }
 
-    /// <summary>The body of every managed thread, T0 included.</summary>
-    private void ThreadMain(ManagedThread me, Action body)
+    /// <summary>
+    /// The body of every managed thread, T0 included. A thread first pauses at BEGIN, or at the slot's
+    /// <see cref="Slot.First"/> operation: a timer's thread waits for its first firing right away, since the
+    /// timer is armed the moment it is made.
+    /// </summary>
+    private void ThreadMain(ManagedThread me, Action body, Slot slot)
     {
         t_current = me;
         try
         {
-            Schedule(me, _ => Operation.Begin());
+            slot.FirstStep = Schedule(me, _ => slot.First ?? Operation.Begin());
             body();
         }
         catch (RunAbortedException)
@@ -471,7 +477,7 @@ public sealed class Scheduler
         var me = slot.Managed;
         if (me?.Run is { } run)
         {
-            run.ThreadMain(me, body);
+            run.ThreadMain(me, body, slot);
         }
         else
         {
@@ -534,4 +540,10 @@ public sealed class Scheduler
 internal sealed class Slot
 {
     public ManagedThread? Managed { get; set; }
+
+    /// <summary>What the thread pauses at first, in place of BEGIN.</summary>
+    public Operation? First { get; set; }
+
+    /// <summary>The step granted for that first pause.</summary>
+    public Step? FirstStep { get; set; }
 }
