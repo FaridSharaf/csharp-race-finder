@@ -98,7 +98,8 @@ public sealed class MethodRewriter(ModuleDefinition module, HookSet hooks)
 
     private void RewriteCall(ILProcessor il, Instruction instruction, MethodReference target, string site, Dictionary<Instruction, string> fieldNames)
     {
-        if (hooks.For(target) is { } hook)
+        // A constrained call passes a managed pointer, which a hook taking the interface can't accept.
+        if (hooks.For(target) is { } hook && instruction.Previous is not { OpCode.Code: Code.Constrained })
         {
             if (instruction.Previous is { OpCode.Code: Code.Tail } tail)
             {

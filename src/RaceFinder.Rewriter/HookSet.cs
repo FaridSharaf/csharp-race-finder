@@ -36,6 +36,9 @@ public sealed class HookSet
         Replace("System.Threading.SemaphoreSlim", "Semaphore", instance: true);
         Replace("System.Threading.ReaderWriterLockSlim", "RwLock", instance: true);
         Replace("System.Threading.ManualResetEventSlim", "Event", instance: true);
+        ReplaceConstructor("System.Threading.Timer", "NewTimer");
+        Replace("System.Threading.Timer", "Timer", instance: true);
+        Map("System.IDisposable", "Dispose", "DisposableDispose", instance: true);
 
         Map("System.DateTime", "get_UtcNow", "ClockUtcNow", instance: false);
         Map("System.DateTime", "get_Now", "ClockNow", instance: false);
@@ -78,6 +81,9 @@ public sealed class HookSet
         ("System.Runtime.CompilerServices.TaskAwaiter", ["GetResult"], false),
         ("System.Runtime.CompilerServices.TaskAwaiter`1", ["GetResult"], false),
         ("System.Timers.Timer", ["Start", "set_Enabled"], false),
+
+        // Dispose() has a hook; what is left here is Dispose(WaitHandle).
+        ("System.Threading.Timer", ["Dispose", "DisposeAsync"], false),
     ];
 
     /// <summary>The name to report, such as <c>SemaphoreSlim.WaitAsync</c>, if the call isn't supported yet.</summary>
