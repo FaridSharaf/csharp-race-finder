@@ -1,3 +1,4 @@
+using RaceFinder.Log;
 using RaceFinder.Runtime;
 
 namespace RaceFinder;
@@ -25,12 +26,28 @@ public sealed record ExploreOptions
     /// <summary>Write a log for every run, not only for the one that failed. For debugging.</summary>
     public bool WriteEveryRun { get; init; }
 
+    /// <summary>
+    /// How runs pick threads. <see cref="SearchKind.Random"/>, the default, is a random walk. With
+    /// <see cref="SearchKind.Pct"/>, run 0 is a random run that measures the program, and every later run
+    /// is a PCT run whose step estimate <c>k</c> is the most steps any earlier run took.
+    /// </summary>
+    public SearchKind Search { get; init; } = SearchKind.Random;
+
+    /// <summary>The bug depth for PCT: how many orderings have to line up. Ignored by a random search.</summary>
+    public int BugDepth { get; init; } = 3;
+
     internal RunOptions RunOptions => new() { MaxSteps = MaxSteps, Watchdog = Watchdog };
 
     internal void Validate()
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxRuns, nameof(MaxRuns));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxSteps, nameof(MaxSteps));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(BugDepth, nameof(BugDepth));
+        if (!Enum.IsDefined(Search))
+        {
+            throw new ArgumentOutOfRangeException(nameof(Search), Search, "unknown search");
+        }
+
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(Watchdog, TimeSpan.Zero, nameof(Watchdog));
         ArgumentException.ThrowIfNullOrWhiteSpace(LogDirectory, nameof(LogDirectory));
     }
