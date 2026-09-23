@@ -106,11 +106,11 @@ PCT ("probabilistic concurrency testing", Burckhardt et al., ASPLOS 2010) finds 
 
 **Settings** (`ExploreOptions`):
 
-- `Search = Search.Random | Search.Pct`. The default stays `Random`, so every Milestone 1 result and golden log stays as it is. The new programs that need PCT ask for it.
+- `Search = SearchKind.Random | SearchKind.Pct`. The default stays `Random`, so every Milestone 1 result and golden log stays as it is. The new programs that need PCT ask for it.
 - `BugDepth`, default 3.
-- `k` isn't a setting. Run 0 is a random run that measures the program. After each run, `k = max(k, steps in that run)`. That depends only on the seed and the program, so exploration stays deterministic.
+- `k` isn't a setting. Run 0 is a random run that measures the program. After each run, `k = max(k, steps in that run)`, where the steps are the logged decisions (`Finder.Steps`). That depends only on the seed and the program, so exploration stays deterministic.
 
-The run log records which search made it (section 5), so a run can be repeated from its run seed. Replay still uses only the logged events.
+The run log records which search made it (section 5), so a run can be repeated from its run seed: `Finder.Strategy(log.Search, log.RunSeed)` gives the strategy that made it. Replay still uses only the logged events.
 
 ## 5. Log format, version 2
 
