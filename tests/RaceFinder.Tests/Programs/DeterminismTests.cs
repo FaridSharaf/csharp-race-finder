@@ -15,11 +15,11 @@ public sealed class DeterminismTests : ProgramTestBase
     [MemberData(nameof(Catalog.BuggyNames), MemberType = typeof(Catalog))]
     public void Exploring_twice_finds_the_same_run_and_log(string program)
     {
-        var factory = Catalog.Buggy[program].Factory;
+        var buggy = Catalog.Buggy[program];
 
-        var first = Finder.Explore(factory, Options);
+        var first = Finder.Explore(buggy.Factory, OptionsFor(buggy.Search));
         var firstText = File.ReadAllText(first.LogPath!);
-        var second = Finder.Explore(factory, Options);
+        var second = Finder.Explore(buggy.Factory, OptionsFor(buggy.Search));
 
         Assert.Equal(first.Runs, second.Runs);
         Assert.Equal(firstText, File.ReadAllText(second.LogPath!));
@@ -29,7 +29,8 @@ public sealed class DeterminismTests : ProgramTestBase
     [MemberData(nameof(Catalog.BuggyNames), MemberType = typeof(Catalog))]
     public void The_log_matches_the_golden_file(string program)
     {
-        var found = Finder.Explore(Catalog.Buggy[program].Factory, Options);
+        var buggy = Catalog.Buggy[program];
+        var found = Finder.Explore(buggy.Factory, OptionsFor(buggy.Search));
         var actual = LogWriter.ToText(found.Failure!);
         var golden = Path.Combine(Catalog.GoldenDirectory, program + ".log");
 

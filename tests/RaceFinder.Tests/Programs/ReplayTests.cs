@@ -10,8 +10,9 @@ public sealed class ReplayTests : ProgramTestBase
     [MemberData(nameof(Catalog.BuggyNames), MemberType = typeof(Catalog))]
     public void A_found_failure_replays_from_its_file_every_time(string program)
     {
-        var factory = Catalog.Buggy[program].Factory;
-        var found = Finder.Explore(factory, Options);
+        var buggy = Catalog.Buggy[program];
+        var factory = buggy.Factory;
+        var found = Finder.Explore(factory, OptionsFor(buggy.Search));
         Assert.True(found.FoundBug, found.ToString());
         var expected = LogReader.ReadFile(found.LogPath!);
 

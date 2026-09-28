@@ -1,0 +1,23 @@
+race-finder-log 2
+program	RaceFinder.Programs.Buggy.TimerRace
+seed	42
+run	1
+run-seed	302596119
+search	random
+outcome	FAIL_EXCEPTION T0 RaceFinder.CheckFailedException at RaceFinder.Programs.Buggy.TimerRace.Run:22
+message	count is 1, expected 2
+
+#	thread	event	target	site	choice
+1	T0	BEGIN			of 1
+2	T0	START	T1	RaceFinder.Programs.Buggy.TimerRace.Run:14	of 1
+3	T0	VREAD	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.Run:20	of 2
+4	T1	SLEEP	@0	RaceFinder.Programs.Buggy.TimerRace.Run:14	of 2
+5	T1	VREAD	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.<Run>b__2_0:16	of 2
+6	T1	VWRITE	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.<Run>b__2_0:16	of 2
+7	T1	ESET	@2	RaceFinder.Programs.Buggy.TimerRace.<Run>b__2_0:17
+8	T0	VWRITE	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.Run:20	of 1
+9	T0	EWAIT	@2	RaceFinder.Programs.Buggy.TimerRace.Run:21	of 1
+10	T0	VREAD	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.Run:22	of 1
+11	T0	VREAD	RaceFinder.Programs.Buggy.TimerRace._count @1	RaceFinder.Programs.Buggy.TimerRace.Run:22	of 1
+12	T0	TSTOP	@0	RaceFinder.Programs.Buggy.TimerRace.Run:23
+13	T0	END

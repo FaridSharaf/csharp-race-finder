@@ -8,32 +8,26 @@ public sealed class PctSearchTests : ProgramTestBase
 {
     private ExploreOptions Pct => Options with { Search = SearchKind.Pct };
 
-    [Theory]
-    [MemberData(nameof(Catalog.BuggyNames), MemberType = typeof(Catalog))]
-    public void Pct_finds_every_planted_bug(string program)
+    [Fact]
+    public void A_deep_order_is_found_by_pct_and_not_by_a_random_walk()
     {
-        var (factory, expected) = Catalog.Buggy[program];
+        var factory = Catalog.Buggy["DeepOrder"].Factory;
 
-        var result = Finder.Explore(factory, Pct);
+        var pct = Finder.Explore(factory, Pct);
+        var random = Finder.Explore(factory, Options);
 
-        Assert.True(result.FoundBug, result.ToString());
-        Assert.Equal(expected, result.Outcome.Kind);
-        if (result.Failure!.Run > 0)
-        {
-            Assert.Equal(SearchKind.Pct, result.Failure.Search.Kind);
-            Assert.Equal(3, result.Failure.Search.Depth);
-            Assert.True(result.Failure.Search.K > 0);
-        }
+        Assert.True(pct.FoundBug, pct.ToString());
+        Assert.Equal(RunSearch.Pct(3, pct.Failure!.Search.K), pct.Failure.Search);
+        Assert.False(random.FoundBug, $"the random walk found DeepOrder in run {random.Runs}; make the program deeper");
+        Assert.Equal(Catalog.MaxRuns, random.Runs);
     }
 
-    [Theory]
-    [MemberData(nameof(Catalog.CorrectNames), MemberType = typeof(Catalog))]
-    public void Pct_finds_nothing_in_a_correct_program(string program)
+    [Fact]
+    public void The_fairness_fallback_ends_a_spin_wait()
     {
-        var result = Finder.Explore(Catalog.Correct[program], Pct with { MaxRuns = 2000 });
+        var result = Finder.Explore(() => new RaceFinder.Programs.RewriteChecks.YieldSpin(), Pct with { MaxRuns = 200 });
 
         Assert.False(result.FoundBug, result.ToString());
-        Assert.Equal(2000, result.Runs);
     }
 
     [Fact]
