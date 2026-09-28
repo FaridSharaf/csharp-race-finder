@@ -155,7 +155,7 @@ There are eight new pairs. Each correct program is the fixed version of the bugg
 **Tests:**
 
 - **Buggy, correct, replay and determinism.** The Milestone 1 tests are generalized over both program sets. Buggy programs must fail within 10,000 runs at seed 42, and correct ones must pass 10,000 runs. Each failure replays 50 times, and each buggy program has a golden log. Every program runs under both `Random` and `Pct`, except `DeepOrder`, which uses `Pct` only.
-- **`SearchTests`.**
+- **`PctSearchTests`** (with `PctStrategyTests` for the strategy on its own).
   - `DeepOrder` is found by PCT (depth 3) within 10,000 runs, and not found by random walk in 10,000 runs. Both results are deterministic for seed 42, so this is a stable test, not a flaky benchmark. If the random walk ever finds it, the program gets deeper.
   - PCT priorities are a permutation, change points are distinct, and the same seed gives the same picks.
   - The fairness fallback ends a spin-wait program.
@@ -168,7 +168,7 @@ There are eight new pairs. Each correct program is the fixed version of the bugg
 - **`DeadlockReportTests`.** Cycles through monitors, `Lock`, write locks, semaphores and joins; no-cycle reports; the order of "also blocked".
 - **`RewriteTests`.** A `Lock` scope releases on an exception. Recursion under `NoRecursion` still throws `LockRecursionException`, and an over-release still throws `SemaphoreFullException`. `WaitAsync` and `AutoResetEvent` give a tool error naming the member. Outside a run, everything behaves as without the tool.
 
-**Run time.** The suite takes about 75 s now. Doubling the program count and running both searches would make that about 5 minutes. To avoid that, the correct programs get 10,000 runs under `Random` and 2,000 under `Pct`. The milestone's promise is about bugs found within 10,000 runs; the correct programs only have to show that nothing is reported.
+**Run time.** The suite takes about 75 s now. Doubling the program count and running both searches would make that about 5 minutes. To avoid that, the correct programs get 10,000 runs under `Random` and 2,000 under `Pct`. The milestone's promise is about bugs found within 10,000 runs; the correct programs only have to show that nothing is reported. As built, the suite takes about 4 minutes on a laptop. Most of that is the correct programs' 10,000 random runs each, and the 10,000 random runs that show `DeepOrder` stays hidden from a random walk.
 
 ## 8. Limits in Milestone 2
 
