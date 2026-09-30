@@ -12,7 +12,7 @@ What I want is something that treats thread order as an input: pick an order on 
 
 ## How it works (plan)
 
-1. **Take control of scheduling.** A rewriter changes the compiled assemblies before the tests run, so that every point where threads can affect each other (`lock` and `Monitor`, `volatile` reads and writes, `Interlocked`, `Monitor.Wait`/`Pulse`, thread start and join, and later `SemaphoreSlim`, `System.Threading.Lock`, tasks and `async`/`await`) goes through a scheduler first. Only one thread runs at a time, and the scheduler decides which one.
+1. **Take control of scheduling.** A rewriter changes the compiled assemblies before the tests run, so that every point where threads can affect each other (`lock` and `Monitor`, `System.Threading.Lock`, `SemaphoreSlim`, `ReaderWriterLockSlim`, `ManualResetEventSlim`, `volatile` reads and writes, `Interlocked`, `Monitor.Wait`/`Pulse`, thread start and join, sleeps, timers and clocks, and later tasks and `async`/`await`) goes through a scheduler first. Only one thread runs at a time, and the scheduler decides which one.
 2. **Search orders on purpose.** A seeded search picks orders using random walks and priority-based search (PCT), which is good at bugs that need a few threads to line up in one exact order deep into a run. The same seed always gives the same orders.
 3. **Record and replay.** Every run is saved as a list of scheduling decisions. A failing run replays to the same line every time, even when hash codes or the clock would normally change between runs.
 4. **Explain the failure.** A browser viewer shows one lane per thread, lets you step back and forth through the run, and highlights the two operations that clashed.
@@ -77,7 +77,7 @@ Ideas here come from systematic concurrency testing research (PCT in particular)
 dotnet test
 ```
 
-`dotnet test` builds everything, rewrites the test programs and runs the tests. A failing run's log is written to `race-finder-logs/` next to the test output; set `RACEFINDER_LOG_DIR` to keep the logs of every test somewhere else. After changing a test program on purpose, run once with `RACEFINDER_UPDATE_GOLDEN=1` to update the golden logs.
+`dotnet test` builds everything, rewrites the test programs and runs the tests, which takes about 5 minutes: each correct program has to pass 10,000 runs. To search with PCT in your own tests, pass `new ExploreOptions { Search = SearchKind.Pct, BugDepth = 3 }` to `Finder.Explore`. A failing run's log is written to `race-finder-logs/` next to the test output; set `RACEFINDER_LOG_DIR` to keep the logs of every test somewhere else. After changing a test program on purpose, run once with `RACEFINDER_UPDATE_GOLDEN=1` to update the golden logs.
 
 ## License
 
