@@ -35,7 +35,7 @@ A test suite of small C# programs, half with planted concurrency bugs and half c
 
 ## Status
 
-Milestone 1 is done: the controlled scheduler finds all five planted bugs in the test programs, passes the five correct ones for 10,000 runs each, and replays every failure from its log. Next is Milestone 2, smarter search.
+Milestones 1 and 2 are done. The scheduler now also controls `System.Threading.Lock`, `SemaphoreSlim`, `ReaderWriterLockSlim`, `ManualResetEventSlim`, `Thread.Sleep`, timers and the clocks a program reads, all on virtual time, and it can search with PCT as well as random walks. All 13 planted bugs in the test programs are found within 10,000 runs, the 13 correct programs pass, every failure replays from its log, and a deadlock report names the lock cycle and where each lock was taken. One planted bug needs three threads to line up deep into the run: PCT finds it, and a random walk misses it in 10,000 runs. Next is Milestone 3, tasks and async.
 
 ## Roadmap
 
@@ -47,10 +47,10 @@ Milestone 1 is done: the controlled scheduler finds all five planted bugs in the
 - [x] CI on GitHub Actions
 
 **Milestone 2: smarter search**
-- [ ] PCT search with bug depth as a setting
-- [ ] `SemaphoreSlim`, `ReaderWriterLockSlim`, `ManualResetEventSlim` and `System.Threading.Lock`
-- [ ] virtual time for `Thread.Sleep`, timed waits and timers
-- [ ] deadlock detection with the lock cycle in the report
+- [x] PCT search with bug depth as a setting
+- [x] `SemaphoreSlim`, `ReaderWriterLockSlim`, `ManualResetEventSlim` and `System.Threading.Lock`
+- [x] virtual time for `Thread.Sleep`, timed waits and timers
+- [x] deadlock detection with the lock cycle in the report
 
 **Milestone 3: tasks and async**
 - [ ] control `Task.Run`, the thread pool and `await` continuations
