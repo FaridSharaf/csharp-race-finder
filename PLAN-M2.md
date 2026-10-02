@@ -8,7 +8,7 @@ This is the design for Milestone 2. It builds on the Milestone 1 design in [PLAN
 - deadlock reports that name the lock cycle
 - a second set of test programs
 
-Tasks, `async`/`await` and the thread pool stay in Milestone 3. The viewer and shrinking stay in Milestone 4.
+Tasks, `async`/`await` and the thread pool stay in Milestone 3, designed in [PLAN-M3.md](PLAN-M3.md). The viewer and shrinking stay in Milestone 4.
 
 ## 1. New primitives
 
