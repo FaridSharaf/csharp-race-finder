@@ -1,4 +1,4 @@
-race-finder-log 2
+race-finder-log 3
 program	RaceFinder.Programs.Buggy.TimerRace
 seed	42
 run	1

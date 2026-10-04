@@ -22,7 +22,12 @@ internal static class LogText
     public static bool TryParseEvent(string text, out EventKind kind) => EventsByName.TryGetValue(text, out kind);
 
     /// <summary>The event kinds a log of the given version may contain.</summary>
-    public static bool InVersion(EventKind kind, int version) => version >= 2 || kind <= EventKind.Atomic;
+    public static bool InVersion(EventKind kind, int version) => version switch
+    {
+        >= 3 => true,
+        2 => kind <= EventKind.TStop,
+        _ => kind <= EventKind.Atomic,
+    };
 
     public static string FormatSearch(RunSearch search) => search.Kind switch
     {
