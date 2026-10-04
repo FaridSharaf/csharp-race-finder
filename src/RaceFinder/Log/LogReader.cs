@@ -227,7 +227,8 @@ public static class LogReader
                 return new Choice();
             }
 
-            // The parts must come in the order the writer uses: of N, busy, timeout, clock T, wakes Tn.
+            // The parts must come in the order the writer uses: of N, busy, timeout, clock T, index I,
+            // inline or queue, wakes Tn.
             var words = text.Split(' ');
             var pos = 0;
             int? of = null;
@@ -266,6 +267,25 @@ public static class LogReader
                 pos += 2;
             }
 
+            int? index = null;
+            if (_version >= 3 && pos < words.Length && words[pos] == "index")
+            {
+                if (pos + 1 >= words.Length || !LogText.TryParseInt(words[pos + 1], out var i) || i < 0)
+                {
+                    throw Error($"'index' must be followed by a task's place in the list in '{text}'");
+                }
+
+                index = i;
+                pos += 2;
+            }
+
+            bool? inline = null;
+            if (_version >= 3 && pos < words.Length && words[pos] is "inline" or "queue")
+            {
+                inline = words[pos] == "inline";
+                pos++;
+            }
+
             int? wakes = null;
             if (pos < words.Length && words[pos] == "wakes")
             {
@@ -283,7 +303,7 @@ public static class LogReader
                 throw Error($"cannot read the choice '{text}'");
             }
 
-            return new Choice(of, busy, timeout, wakes, clock);
+            return new Choice(of, busy, timeout, wakes, clock, index, inline);
         }
 
         private string Unescape(string text)

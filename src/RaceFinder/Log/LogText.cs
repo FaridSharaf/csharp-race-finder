@@ -96,7 +96,8 @@ internal static class LogText
     }
 
     /// <summary>
-    /// <c>of 2</c>, <c>of 2 busy</c>, <c>of 1 timeout clock 150</c>, <c>wakes T3</c>, or empty.
+    /// <c>of 2</c>, <c>of 2 busy</c>, <c>of 1 timeout clock 150</c>, <c>of 2 index 1</c>, <c>inline</c>,
+    /// <c>queue</c>, <c>wakes T3</c>, or empty.
     /// </summary>
     public static string FormatChoice(Choice choice)
     {
@@ -119,6 +120,16 @@ internal static class LogText
         if (choice.Clock is long clock)
         {
             parts.Add("clock " + Long(clock));
+        }
+
+        if (choice.Index is int index)
+        {
+            parts.Add("index " + Int(index));
+        }
+
+        if (choice.Inline is bool inline)
+        {
+            parts.Add(inline ? "inline" : "queue");
         }
 
         if (choice.Wakes is int wakes)
