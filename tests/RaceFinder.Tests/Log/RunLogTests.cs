@@ -8,7 +8,7 @@ public class RunLogTests
 
     // The example from PLAN.md, section 5, with full type names and real tabs.
     private const string LostUpdateText =
-        "race-finder-log 2\n" +
+        "race-finder-log 3\n" +
         "program\tRaceFinder.Programs.Buggy.LostUpdate\n" +
         "seed\t42\n" +
         "run\t3\n" +
@@ -157,6 +157,9 @@ public class RunLogTests
         new Choice(Of: 3, Timeout: true),
         new Choice(Wakes: 3),
         new Choice(Of: 2, Busy: true, Timeout: true, Wakes: 4),
+        new Choice(Of: 2, Index: 0),
+        new Choice(Inline: true),
+        new Choice(Inline: false),
     ];
 
     [Theory]
@@ -237,15 +240,36 @@ public class RunLogTests
     [Fact]
     public void Rejects_another_version()
     {
-        var e = Rejects(Replace(LostUpdateText, "race-finder-log 2", "race-finder-log 3"));
+        var e = Rejects(Replace(LostUpdateText, "race-finder-log 3", "race-finder-log 4"));
 
         Assert.Equal(1, e.Line);
-        Assert.Contains("unsupported log version '3', this reader supports versions 1 to 2", e.Problem);
+        Assert.Contains("unsupported log version '4', this reader supports versions 1 to 3", e.Problem);
     }
 
     /// <summary>The same log as written by Milestone 1: version 1 has no search line.</summary>
     private static string Version1(string text) =>
-        Replace(Replace(text, "race-finder-log 2\n", "race-finder-log 1\n"), "search\trandom\n", "");
+        Replace(Replace(text, "race-finder-log 3\n", "race-finder-log 1\n"), "search\trandom\n", "");
+
+    /// <summary>The same log as written by Milestone 2: only the version line differs.</summary>
+    private static string Version2(string text) => Replace(text, "race-finder-log 3\n", "race-finder-log 2\n");
+
+    [Fact]
+    public void Reads_version_2_logs()
+    {
+        AssertSame(LostUpdateLog(), LogReader.Parse(Version2(LostUpdateText)));
+    }
+
+    [Theory]
+    [InlineData("3\tT1\tBEGIN\t\t\tof 2", "3\tT1\tQUEUE\tT5 task @3\t\t", "unknown event 'QUEUE' in a version 2 log")]
+    [InlineData("3\tT1\tBEGIN\t\t\tof 2", "3\tT1\tTWAIT\t@3\t\tof 2", "unknown event 'TWAIT' in a version 2 log")]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 index 0", "cannot read the choice 'of 1 index 0'")]
+    [InlineData("Run:27\tof 1", "Run:27\tinline", "cannot read the choice 'inline'")]
+    public void Version_2_logs_cannot_use_version_3_parts(string from, string to, string problem)
+    {
+        var e = Rejects(Replace(Version2(LostUpdateText), from, to));
+
+        Assert.Contains(problem, e.Problem);
+    }
 
     [Fact]
     public void Reads_version_1_logs_as_random_searches()
@@ -270,7 +294,7 @@ public class RunLogTests
     [Fact]
     public void Version_1_logs_cannot_have_a_search_line()
     {
-        var e = Rejects(Replace(LostUpdateText, "race-finder-log 2", "race-finder-log 1"));
+        var e = Rejects(Replace(LostUpdateText, "race-finder-log 3", "race-finder-log 1"));
 
         Assert.Equal(6, e.Line);
         Assert.Contains("expected the 'outcome' header", e.Problem);
@@ -292,6 +316,30 @@ public class RunLogTests
         Assert.Contains("\tSLEEP\t150ms\t", text);
         Assert.Contains("\tof 2 timeout clock 100\n", text);
         Assert.Contains("\tof 2 clock 0\n", LogWriter.ToText(WithOutcome(Outcome.Pass, new LogEvent(0, EventKind.Wake, "@0", "A.B:1", new Choice(Of: 2, Clock: 0)))));
+    }
+
+    [Fact]
+    public void Every_version_3_event_kind_and_choice_round_trips()
+    {
+        var log = WithOutcome(
+            Outcome.Pass,
+            new LogEvent(0, EventKind.Queue, "T5 task @3", "A.Run:4", new Choice()),
+            new LogEvent(1, EventKind.Cont, "task @3", "A.Load:9", new Choice(Inline: true)),
+            new LogEvent(1, EventKind.Cont, "task @4", "A.Load:9", new Choice(Inline: false)),
+            new LogEvent(0, EventKind.TWait, "@3", "A.Run:5", new Choice(Of: 2, Timeout: true, Clock: 100)),
+            new LogEvent(0, EventKind.TWaitAll, "@3 @4", "A.Run:6", Choice.Picked(1)),
+            new LogEvent(0, EventKind.TWaitAny, "@3 @4", "A.Run:7", new Choice(Of: 2, Index: 1)),
+            new LogEvent(2, EventKind.SWaitAsync, "@5", "A.Take:3", new Choice()),
+            new LogEvent(0, EventKind.Post, "T1", "A.Click:2", new Choice()),
+            new LogEvent(1, EventKind.Loop, "", "", Choice.Picked(3)));
+
+        var text = LogWriter.ToText(log);
+
+        AssertSame(log, LogReader.Parse(text));
+        Assert.Contains("\tCONT\ttask @3\tA.Load:9\tinline\n", text);
+        Assert.Contains("\tCONT\ttask @4\tA.Load:9\tqueue\n", text);
+        Assert.Contains("\tTWAITANY\t@3 @4\tA.Run:7\tof 2 index 1\n", text);
+        Assert.Contains("\tof 2 timeout clock 100\n", text);
     }
 
     [Fact]
@@ -337,6 +385,10 @@ public class RunLogTests
     [InlineData("Run:27\tof 1", "Run:27\tof 1 clock", 22)]
     [InlineData("Run:27\tof 1", "Run:27\tof 1 clock -5", 22)]
     [InlineData("Run:27\tof 1", "Run:27\tclock 5 timeout", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 index", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 index -1", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tinline of 1", 22)]
+    [InlineData("Run:27\tof 1", "Run:27\tof 1 inline queue", 22)]
     public void Rejects_a_broken_line_and_names_it(string from, string to, int line)
     {
         var text = from == "\\n" ? Replace(LostUpdateText, "expected 2", "expected\\n 2") : LostUpdateText;

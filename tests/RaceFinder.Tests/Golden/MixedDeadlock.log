@@ -1,4 +1,4 @@
-race-finder-log 2
+race-finder-log 3
 program	RaceFinder.Programs.Buggy.MixedDeadlock
 seed	42
 run	2
