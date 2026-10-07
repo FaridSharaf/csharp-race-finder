@@ -13,6 +13,9 @@ public sealed class PctStrategy : IStrategy
 {
     private readonly Random _random;
 
+    // Inline decisions draw from their own sequence, so they don't change which threads are picked.
+    private readonly Random _inline;
+
     // Thread ids from the highest starting priority to the lowest.
     private readonly List<int> _order = [];
 
@@ -33,6 +36,7 @@ public sealed class PctStrategy : IStrategy
         Depth = depth;
         K = k;
         _random = new Random(seed);
+        _inline = new Random(unchecked(seed ^ 0x5bd1e995));
 
         // Distinct steps from 1 to k; with fewer than depth - 1 steps, every one of them.
         var count = Math.Min(depth - 1, k);
@@ -87,6 +91,12 @@ public sealed class PctStrategy : IStrategy
         Meet(waiters);
         return Highest(waiters);
     }
+
+    /// <summary>
+    /// A fair coin. PCT's guarantee is about thread priorities; inlining is a separate yes-or-no for each
+    /// continuation, so both answers stay possible at every depth.
+    /// </summary>
+    public bool PickInline(ManagedThread current) => _inline.Next(2) == 0;
 
     /// <summary>Gives threads seen for the first time a random place among the starting priorities.</summary>
     private void Meet(IReadOnlyList<ManagedThread> threads)

@@ -23,6 +23,8 @@ public class SchedulerModelTests
         public ManagedThread PickThread(IReadOnlyList<ManagedThread> enabled) => enabled[^1];
 
         public ManagedThread PickWaiter(IReadOnlyList<ManagedThread> waiters) => waiters[^1];
+
+        public bool PickInline(ManagedThread current) => false;
     }
 
     [Fact]
