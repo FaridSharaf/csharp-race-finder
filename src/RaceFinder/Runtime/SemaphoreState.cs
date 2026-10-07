@@ -9,6 +9,7 @@ public sealed class SemaphoreState : ResourceState
 {
     private readonly SortedDictionary<int, (ManagedThread Thread, int Permits)> _held = [];
     private readonly Dictionary<int, string> _since = [];
+    private readonly List<AsyncWaiter> _asyncWaiters = [];
 
     internal SemaphoreState(int id, int count)
         : base(id)
@@ -22,10 +23,34 @@ public sealed class SemaphoreState : ResourceState
     /// <summary>Threads holding permits, in id order.</summary>
     public IReadOnlyList<ManagedThread> Holders => _held.Values.Select(h => h.Thread).ToList();
 
+    /// <summary>The <c>WaitAsync</c> calls waiting for a permit, oldest first.</summary>
+    public IReadOnlyList<AsyncWaiter> AsyncWaiters => _asyncWaiters;
+
     public int PermitsOf(ManagedThread thread) => _held.TryGetValue(thread.Id, out var h) ? h.Permits : 0;
 
     /// <summary>Where the thread took the first of the permits it still holds.</summary>
     public override string? HeldSince(ManagedThread thread) => _since.GetValueOrDefault(thread.Id);
+
+    internal void Enqueue(AsyncWaiter waiter) => _asyncWaiters.Add(waiter);
+
+    /// <summary>Takes a waiter off the queue when its timeout ran out; false if it already got a permit.</summary>
+    internal bool Remove(object token) => _asyncWaiters.RemoveAll(w => w.Token == token) > 0;
+
+    /// <summary>
+    /// Hands free permits to async waiters, oldest first, after keeping one for each of the
+    /// <paramref name="blockedThreads"/>: the real semaphore lets waiting threads go first.
+    /// </summary>
+    internal IReadOnlyList<AsyncWaiter> ServeAsyncWaiters(int blockedThreads)
+    {
+        var served = _asyncWaiters.Take(Math.Max(0, Math.Min(Count - blockedThreads, _asyncWaiters.Count))).ToList();
+        _asyncWaiters.RemoveRange(0, served.Count);
+        foreach (var waiter in served)
+        {
+            Take(waiter.Thread, waiter.Site);
+        }
+
+        return served;
+    }
 
     internal void Take(ManagedThread thread, string site)
     {

@@ -30,6 +30,12 @@ public sealed record Operation
     /// <summary>The mode for RENTER, UENTER and WENTER.</summary>
     public RwMode? Mode { get; private init; }
 
+    /// <summary>The tasks, in the order given, for TWAITALL and TWAITANY. TWAIT has its task in <see cref="Resource"/>.</summary>
+    public IReadOnlyList<TaskState>? Tasks { get; private init; }
+
+    /// <summary>For SWAITASYNC: what the runtime completes once the call gets a permit.</summary>
+    public object? Waiter { get; private init; }
+
     /// <summary>The thread to join, for JOIN.</summary>
     public ManagedThread? Thread { get; private init; }
 
@@ -86,6 +92,28 @@ public sealed record Operation
     public static Operation SemaphoreWait(SemaphoreState semaphore, int timeout, string site) =>
         new(EventKind.SWait, site) { Resource = semaphore, Timeout = Check(timeout) };
 
+    /// <summary>
+    /// <c>SemaphoreSlim.WaitAsync</c>. It never blocks, so it is always enabled: it takes a free permit,
+    /// or else it is busy and <paramref name="waiter"/> joins the semaphore's queue of async waiters.
+    /// </summary>
+    public static Operation SemaphoreWaitAsync(SemaphoreState semaphore, object waiter, string site) =>
+        new(EventKind.SWaitAsync, site) { Resource = semaphore, Waiter = waiter };
+
+    /// <summary><c>task.Wait</c>, <c>task.Result</c> or an awaiter's <c>GetResult</c> on a task that isn't complete.</summary>
+    public static Operation TaskWait(TaskState task, int timeout, string site) =>
+        new(EventKind.TWait, site) { Resource = task, Timeout = Check(timeout) };
+
+    /// <summary><c>Task.WaitAll</c>: enabled once every task is complete.</summary>
+    public static Operation TaskWaitAll(IReadOnlyList<TaskState> tasks, int timeout, string site) =>
+        new(EventKind.TWaitAll, site) { Tasks = NotEmpty(tasks), Timeout = Check(timeout) };
+
+    /// <summary><c>Task.WaitAny</c>: enabled once any task is complete; it returns the first complete one's index.</summary>
+    public static Operation TaskWaitAny(IReadOnlyList<TaskState> tasks, int timeout, string site) =>
+        new(EventKind.TWaitAny, site) { Tasks = NotEmpty(tasks), Timeout = Check(timeout) };
+
+    private static IReadOnlyList<TaskState> NotEmpty(IReadOnlyList<TaskState> tasks) =>
+        tasks.Count > 0 ? tasks.ToArray() : throw new ArgumentException("at least one task is needed", nameof(tasks));
+
     public static Operation RwEnter(RwLockState rwLock, RwMode mode, int timeout, string site) =>
         new(RwEnterKind(mode), site) { Resource = rwLock, Mode = mode, Timeout = Check(timeout) };
 
@@ -135,6 +163,7 @@ public sealed record Operation
     /// <summary>The target column of the log line this operation produces, before it runs.</summary>
     internal string Target => this switch
     {
+        { Tasks: { } tasks } => string.Join(' ', tasks.Select(t => t.Name)),
         { Resource: { } r } => r.Name,
         { Kind: EventKind.Sleep, Timed: false } => "infinite",
         { Kind: EventKind.Sleep } => LogText.Int(Timeout) + "ms",
