@@ -52,9 +52,9 @@ The overloads that take a `CancellationToken` stay unsupported for now (`Hooks.U
 
 - **`Task.Delay(ms)`, `Task.Delay(TimeSpan)`.** These become a timer (PLAN-M2 section 2) whose callback completes a `TaskCompletionSource`. The delay is therefore a `START` of a timer thread, which fires at the virtual deadline. With a `CancellationToken`, the token's cancellation also completes the delay, as `TaskCanceledException`. The cancellation runs on the thread that cancels, and the timer is disposed.
 - **`CancellationTokenSource.CancelAfter(...)`, `new CancellationTokenSource(int)`, `new CancellationTokenSource(TimeSpan)`.** These become a timer whose callback calls `Cancel()`. Calling `CancelAfter` again changes that timer, which is logged as `TCHANGE`.
-- **`SemaphoreSlim.WaitAsync()`, `WaitAsync(int)`, `WaitAsync(TimeSpan)`.** The model gets a queue of async waiters next to its blocked threads:
+- **`SemaphoreSlim.WaitAsync()`, `WaitAsync(int)`, `WaitAsync(TimeSpan)`.** The model gets a queue of async waiters next to its blocked threads. The call is the scheduling point `SWAITASYNC @n`, which is always enabled, since it never blocks. Making it a scheduling point lets other threads take or give back permits just before it, as they could on a real machine.
   - If a permit is free, the hook takes it and returns a completed task, just as `WaitAsync` does on the real semaphore.
-  - Otherwise the hook returns the task of a new `TaskCompletionSource`, added to the queue and logged as `SWAITASYNC @n`. With a timeout, a timer completes it with `false` and takes it off the queue.
+  - Otherwise the event is `busy`, and the hook returns the task of a new `TaskCompletionSource`, added to the queue. With a timeout, a timer completes it with `false` and takes it off the queue.
   - On `Release`, a permit goes first to a waiting thread if there is one, as the real semaphore does, and otherwise to the oldest async waiter. The model then completes that waiter's task with `true`.
 
   The real semaphore isn't used for async waits at all, so its count has to stay equal to the model's: an async waiter that gets a permit takes it from the real semaphore with `Wait(0)`.
@@ -95,7 +95,7 @@ public interface IAsyncConcurrentProgram
 
 ## 7. Log format, version 3
 
-- **Events:** `QUEUE` (non-decision; target `T5 task @3`), `CONT` (non-decision, with the choice `inline` or `queue`), `TWAIT`, `TWAITALL`, `TWAITANY`, `SWAITASYNC` (non-decision), `POST` (non-decision; target the UI thread), `LOOP`.
+- **Events:** `QUEUE` (non-decision; target `T5 task @3`), `CONT` (non-decision, with the choice `inline` or `queue`), `TWAIT`, `TWAITALL`, `TWAITANY`, `SWAITASYNC` (with `busy` when it queues), `POST` (non-decision; target the UI thread), `LOOP`.
 - **Choice:** `inline` and `queue` on `CONT`, and `index <i>` on a `TWAITANY` that returns.
 - `LogReader` reads versions 1 to 3, and `LogWriter` writes version 3. No Milestone 1 or 2 event changes, and the golden logs change only in their version line.
 
