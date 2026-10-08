@@ -44,6 +44,17 @@ public sealed class ReplayStrategy(IReadOnlyList<LogEvent> events) : IStrategy
             ?? throw Diverged($"the log wakes {LogText.ThreadName(wakes)}, but only {Names(waiters)} are waiting");
     }
 
+    public bool PickInline(ManagedThread current)
+    {
+        var expected = Expected("a continuation had to run inline or be queued");
+        if (expected.Kind != EventKind.Cont || expected.Choice.Inline is not bool inline)
+        {
+            throw Diverged($"{current} had to decide whether a continuation runs inline, but the log has no CONT choice here");
+        }
+
+        return inline;
+    }
+
     public void Recorded(LogEvent e)
     {
         if (_next >= events.Count)

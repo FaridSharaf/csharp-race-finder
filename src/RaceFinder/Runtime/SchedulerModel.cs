@@ -16,7 +16,8 @@ namespace RaceFinder.Runtime;
 /// to pass to <see cref="SchedulerModel.Complete"/> once the real call has returned. The model changes
 /// only then, so a real call that throws leaves it as it was.
 /// </param>
-public sealed record Step(LogEvent Event, bool Result, ManagedThread? Started = null, Operation? Completes = null);
+/// <param name="Index">For a TWAITANY that returned, the index of the first complete task in its list.</param>
+public sealed record Step(LogEvent Event, bool Result, ManagedThread? Started = null, Operation? Completes = null, int? Index = null);
 
 /// <summary>
 /// Everything the scheduler knows about a run: the threads, the objects they touched, and the
@@ -33,6 +34,7 @@ public sealed class SchedulerModel
     private readonly Dictionary<int, RwLockState> _rwLocks = [];
     private readonly Dictionary<int, EventState> _events = [];
     private readonly Dictionary<int, TimerState> _timers = [];
+    private readonly Dictionary<int, TaskState> _tasks = [];
 
     /// <summary>All threads in id order, ended ones included.</summary>
     public IReadOnlyList<ManagedThread> Threads => _threads;
@@ -106,6 +108,12 @@ public sealed class SchedulerModel
     public TimerState TimerOf(object timer, int dueTime = Timeout.Infinite, int period = Timeout.Infinite) =>
         StateOf(_timers, timer, id => new TimerState(id, dueTime, period));
 
+    /// <summary>
+    /// The model of a <c>Task</c>. <paramref name="isComplete"/> reads the real task, and is kept from the
+    /// first call only.
+    /// </summary>
+    public TaskState TaskOf(object task, Func<bool> isComplete) => StateOf(_tasks, task, id => new TaskState(id, isComplete));
+
     private TState StateOf<TState>(Dictionary<int, TState> states, object obj, Func<int, TState> create)
     {
         var id = ObjectId(obj);
@@ -168,6 +176,10 @@ public sealed class SchedulerModel
         EventKind.Join => op.Thread!.Ended,
         EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait => IsAvailable(thread, op),
         EventKind.Sleep => op.Resource is TimerState { Disposed: true },
+        EventKind.TWait => ((TaskState)op.Resource!).IsComplete,
+        EventKind.TWaitAll => op.Tasks!.All(t => t.IsComplete),
+        EventKind.TWaitAny => op.Tasks!.Any(t => t.IsComplete),
+        EventKind.SWaitAsync => true,
         EventKind.Begin or EventKind.Start or EventKind.VRead or EventKind.VWrite or EventKind.Atomic => true,
         _ => throw new InvalidOperationException($"{thread} is paused at {op.Kind}, which is not a scheduling point"),
     };
@@ -220,6 +232,7 @@ public sealed class SchedulerModel
         var target = op.Target;
         ManagedThread? started = null;
         Operation? completes = null;
+        int? index = null;
         bool busy = false, timeout = false;
 
         switch (op.Kind)
@@ -273,6 +286,29 @@ public sealed class SchedulerModel
                 result = ready;
                 completes = ready ? op : null;
                 break;
+            case EventKind.TWait or EventKind.TWaitAll:
+                result = ready;
+                timeout = !ready;
+                break;
+            case EventKind.TWaitAny:
+                result = ready;
+                timeout = !ready;
+                index = ready ? op.Tasks!.ToList().FindIndex(t => t.IsComplete) : null;
+                break;
+            case EventKind.SWaitAsync:
+                var semaphore = (SemaphoreState)op.Resource!;
+                busy = semaphore.Count == 0;
+                result = !busy;
+                if (busy)
+                {
+                    semaphore.Enqueue(new AsyncWaiter(op.Waiter!, thread, op.Site));
+                }
+                else
+                {
+                    completes = op;
+                }
+
+                break;
             case EventKind.SWait or EventKind.REnter or EventKind.UEnter or EventKind.WEnter or EventKind.EWait:
                 result = ready;
                 timeout = !ready;
@@ -280,8 +316,8 @@ public sealed class SchedulerModel
                 break;
         }
 
-        var choice = new Choice(Of: enabledCount, Busy: busy, Timeout: timeout, Clock: clock);
-        return new Step(new LogEvent(thread.Id, op.Kind, target, op.Site, choice), result, started, completes);
+        var choice = new Choice(Of: enabledCount, Busy: busy, Timeout: timeout, Clock: clock, Index: index);
+        return new Step(new LogEvent(thread.Id, op.Kind, target, op.Site, choice), result, started, completes, index);
     }
 
     /// <summary>
@@ -295,7 +331,7 @@ public sealed class SchedulerModel
             case MonitorState lockState when op.Kind is EventKind.LEnter or EventKind.LTry:
                 lockState.Enter(thread, op.Site);
                 break;
-            case SemaphoreState semaphore when op.Kind == EventKind.SWait:
+            case SemaphoreState semaphore when op.Kind is EventKind.SWait or EventKind.SWaitAsync:
                 semaphore.Take(thread, op.Site);
                 break;
             case RwLockState rwLock when op.Mode is { } mode:
@@ -389,6 +425,22 @@ public sealed class SchedulerModel
         var target = permits == 1 ? state.Name : $"{state.Name} +{LogText.Int(permits)}";
         return Event(thread, EventKind.SRelease, target, site);
     }
+
+    /// <summary>
+    /// After a release: hands the free permits to async waiters, oldest first, keeping one for each thread
+    /// blocked in <c>Wait</c> on the semaphore, as the real semaphore does. The runtime takes each served
+    /// waiter's permit from the real semaphore and completes its task.
+    /// </summary>
+    public IReadOnlyList<AsyncWaiter> ServeAsyncWaiters(object semaphore, int currentCount)
+    {
+        var state = SemaphoreOf(semaphore, currentCount);
+        var blocked = _threads.Count(t => !t.Ended && t.Pending is { Kind: EventKind.SWait } op && op.Resource == state);
+        return state.ServeAsyncWaiters(blocked);
+    }
+
+    /// <summary>A <c>WaitAsync</c> timed out: takes it off the queue. False if it got a permit first.</summary>
+    public bool AsyncWaitTimedOut(object semaphore, int currentCount, object token) =>
+        SemaphoreOf(semaphore, currentCount).Remove(token);
 
     public LogEvent RwExit(ManagedThread thread, object rwLock, RwMode mode, string site)
     {
