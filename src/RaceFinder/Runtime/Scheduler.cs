@@ -280,7 +280,15 @@ public sealed class Scheduler
         try
         {
             slot.FirstStep = Schedule(me, _ => slot.First ?? Operation.Begin());
-            body();
+            if (slot.IsTask)
+            {
+                // A task's own thread: the task keeps its exception, as it would on the thread pool.
+                body();
+            }
+            else
+            {
+                Tasks.RunInPlace(body);
+            }
         }
         catch (RunAbortedException)
         {
