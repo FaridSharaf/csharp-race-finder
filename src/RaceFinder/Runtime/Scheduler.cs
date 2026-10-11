@@ -34,7 +34,11 @@ public sealed class Scheduler
     {
         _strategy = strategy;
         _options = options;
+        Tasks = new RunTaskScheduler(this);
     }
+
+    /// <summary>The run's task scheduler. Every managed thread runs inside it.</summary>
+    internal RunTaskScheduler Tasks { get; }
 
     /// <summary>The run in progress, if any. Only one run is active per process.</summary>
     internal static Scheduler? Active => s_active;
@@ -89,7 +93,9 @@ public sealed class Scheduler
             var me = t_current;
             if (me is null)
             {
-                active.Fail(ToolError($"unmanaged thread {Environment.CurrentManagedThreadId} ran rewritten code during a run"));
+                active.Fail(ToolError(Thread.CurrentThread.IsThreadPoolThread
+                    ? $"thread pool thread {Environment.CurrentManagedThreadId} ran rewritten code during a run, at {Sites.OfCaller()}; framework code that queues continuations to the pool itself (such as Channel<T> or Task.WaitAsync(TimeSpan)) is the likely cause"
+                    : $"unmanaged thread {Environment.CurrentManagedThreadId} ran rewritten code during a run"));
                 return null;
             }
 
@@ -276,7 +282,15 @@ public sealed class Scheduler
         try
         {
             slot.FirstStep = Schedule(me, _ => slot.First ?? Operation.Begin());
-            body();
+            if (slot.IsTask)
+            {
+                // A task's own thread: the task keeps its exception, as it would on the thread pool.
+                body();
+            }
+            else
+            {
+                Tasks.RunInPlace(body);
+            }
         }
         catch (RunAbortedException)
         {
@@ -319,6 +333,81 @@ public sealed class Scheduler
             {
                 Fail(ToolError($"watchdog: {child} did not reach BEGIN"));
             }
+        }
+    }
+
+    /// <summary>
+    /// A task was queued to the run's scheduler. It gets a managed thread of its own, which pauses at
+    /// BEGIN before the caller goes on, so when the task starts is a decision. Logged as QUEUE.
+    /// </summary>
+    internal void QueueTask(Task task)
+    {
+        var me = t_current;
+        if (me is null || me.Run != this || _finished || Hooks.InStaticConstructor)
+        {
+            if (me is null && !_finished && s_active == this)
+            {
+                Fail(ToolError($"thread {Environment.CurrentManagedThreadId}, which the run does not manage, queued a task to the run's scheduler, at {Sites.OfCaller()}"));
+            }
+
+            // Outside the run: let the thread pool run it, so nothing waits forever.
+            ThreadPool.UnsafeQueueUserWorkItem(_ => Tasks.Execute(task), null);
+            return;
+        }
+
+        lock (_sync)
+        {
+            if (_aborting)
+            {
+                // The run is ending; the task never runs.
+                return;
+            }
+
+            var (runner, e) = _model.Queue(me, _model.TaskOf(task, () => task.IsCompleted), Sites.OfCaller());
+            runner.Run = this;
+            Record(e);
+            var thread = NewRealThread(new Slot { Managed = runner, IsTask = true }, () => Tasks.Execute(task));
+            runner.Thread = thread;
+            thread.Start();
+            if (!WaitUntil(() => runner.IsPaused || runner.Ended || _aborting))
+            {
+                Fail(ToolError($"watchdog: {runner} did not reach BEGIN"));
+            }
+        }
+    }
+
+    /// <summary>
+    /// The framework may run a continuation inline on the calling thread: the strategy decides, and the
+    /// answer is logged as CONT. False runs it on a thread of its own, through <see cref="QueueTask"/>.
+    /// </summary>
+    internal bool PickInline(Task task)
+    {
+        var me = t_current;
+        if (me is null || me.Run != this || _finished || Hooks.InStaticConstructor)
+        {
+            return false;
+        }
+
+        lock (_sync)
+        {
+            if (_aborting)
+            {
+                return false;
+            }
+
+            bool inline;
+            try
+            {
+                inline = _strategy.PickInline(me);
+            }
+            catch (ReplayDivergedException e)
+            {
+                _failure ??= ToolError(e.Message);
+                return false;
+            }
+
+            Record(_model.Continue(me, _model.TaskOf(task, () => task.IsCompleted), inline, Sites.OfCaller()));
+            return inline;
         }
     }
 
@@ -546,4 +635,7 @@ internal sealed class Slot
 
     /// <summary>The step granted for that first pause.</summary>
     public Step? FirstStep { get; set; }
+
+    /// <summary>The thread runs a queued task, so its body isn't wrapped in a task of its own.</summary>
+    public bool IsTask { get; init; }
 }

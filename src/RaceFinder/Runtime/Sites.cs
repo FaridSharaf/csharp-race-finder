@@ -27,6 +27,23 @@ public static class Sites
         return null;
     }
 
+    /// <summary>
+    /// The site of the innermost program frame on the calling thread's stack, or "" if there is none:
+    /// for code the framework calls back, such as a task scheduler, the program code that led to it.
+    /// </summary>
+    public static string OfCaller()
+    {
+        foreach (var frame in new StackTrace(1, fNeedFileInfo: true).GetFrames())
+        {
+            if (frame.GetMethod() is { } method && !IsSkipped(method.Module.Assembly))
+            {
+                return Format(method, frame.GetFileLineNumber());
+            }
+        }
+
+        return "";
+    }
+
     public static string Format(MethodBase method, int line)
     {
         var type = method.DeclaringType;

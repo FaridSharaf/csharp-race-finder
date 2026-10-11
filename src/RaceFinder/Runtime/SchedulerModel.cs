@@ -489,6 +489,21 @@ public sealed class SchedulerModel
         }
     }
 
+    /// <summary>
+    /// A task was queued to the run's task scheduler: it gets a new thread of its own, which runs it.
+    /// Not a scheduling point; the new thread pauses at BEGIN, so when the task starts is a decision.
+    /// </summary>
+    public (ManagedThread Runner, LogEvent Event) Queue(ManagedThread thread, TaskState task, string site)
+    {
+        var runner = AddThread();
+        task.Runner = runner;
+        return (runner, Event(thread, EventKind.Queue, $"{runner.Name} task {task.Name}", site));
+    }
+
+    /// <summary>The strategy decided whether a continuation runs inline on <paramref name="thread"/>.</summary>
+    public LogEvent Continue(ManagedThread thread, TaskState task, bool inline, string site) =>
+        Event(thread, EventKind.Cont, $"task {task.Name}", site, new Choice(Inline: inline));
+
     public LogEvent End(ManagedThread thread)
     {
         thread.Pending = null;
