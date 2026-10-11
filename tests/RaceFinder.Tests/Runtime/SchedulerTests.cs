@@ -201,7 +201,8 @@ public class SchedulerTests
         var report = Run(new UsesThreadPool(), 1);
 
         Assert.Equal(OutcomeKind.ToolError, report.Outcome.Kind);
-        Assert.Contains("unmanaged thread", report.Outcome.Message);
+        Assert.Contains("thread pool thread", report.Outcome.Message);
+        Assert.Contains("queues continuations to the pool itself", report.Outcome.Message);
     }
 
     [Fact]

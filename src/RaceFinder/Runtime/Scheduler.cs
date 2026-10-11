@@ -93,7 +93,9 @@ public sealed class Scheduler
             var me = t_current;
             if (me is null)
             {
-                active.Fail(ToolError($"unmanaged thread {Environment.CurrentManagedThreadId} ran rewritten code during a run"));
+                active.Fail(ToolError(Thread.CurrentThread.IsThreadPoolThread
+                    ? $"thread pool thread {Environment.CurrentManagedThreadId} ran rewritten code during a run, at {Sites.OfCaller()}; framework code that queues continuations to the pool itself (such as Channel<T> or Task.WaitAsync(TimeSpan)) is the likely cause"
+                    : $"unmanaged thread {Environment.CurrentManagedThreadId} ran rewritten code during a run"));
                 return null;
             }
 
